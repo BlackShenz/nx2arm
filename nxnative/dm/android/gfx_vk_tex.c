@@ -1191,7 +1191,7 @@ VkBufferView vk_tbuf_view(const tex_t *t, int storage) {
 // from 2D textures for others: with the slots answered as buffers (shader_facts_manual.tsv) the second kind read zeros, and those bodies collapsed (a floating head)
 VkBufferView vk_tex_row_view(const tex_t *t) {
     const vkfmt_t *f = vk_fmt(t->d.format);
-    uint32_t row_bytes, rows, slices, bpb; uint64_t base; unsigned th, td; int linear = (t->d.flags & 0x10) != 0;
+    uint32_t row_bytes, rows, slices, bpb; uint64_t base; unsigned th, td; int linear = (t->d.flags & 0x50) != 0;
     static unsigned nr;
 #define ROW_NO(why) do { if (nr++ < 16) VKLOG("[RED] 2D texture %ux%u format %#x flags %#x samples %u in a texture buffer slot: not read as a row (%s): zeros", t->d.width, t->d.height, t->d.format, t->d.flags, t->d.samples, why); return VK_NULL_HANDLE; } while (0)
     if (!f || !f->bpb) ROW_NO("no host format");
