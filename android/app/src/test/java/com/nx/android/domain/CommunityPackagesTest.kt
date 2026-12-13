@@ -340,6 +340,12 @@ class CommunityPackagesTest {
     }
 
     @Test
+    fun `spec md listed in manifest files is accepted`() {
+        val files = mapOf("profile/$tid/game.tsv" to "g\n", "spec.md" to "# spec\n")
+        assertTrue("spec.md" in ok(textPackage(files, manifestJson(files))).files)
+    }
+
+    @Test
     fun `an overlay outside the engine and the porter is refused`() {
         val files = mapOf("overlay/tools/secret.py" to "# x\n")
         assertTrue(rejected(textPackage(files, manifestJson(files))).startsWith("bad_overlay_target:"))

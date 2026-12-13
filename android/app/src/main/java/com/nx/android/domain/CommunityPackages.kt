@@ -228,7 +228,7 @@ object CommunityPackages {
         if (files.length() == 0) return Check.Rejected("empty_files")
         val digests = LinkedHashMap<String, String>()
         for (key in files.keys().asSequence()) {
-            if (!key.startsWith("profile/") && !key.startsWith("overlay/")) return Check.Rejected("bad_file_key:$key")
+            if (!key.startsWith("profile/") && !key.startsWith("overlay/") && key != "spec.md") return Check.Rejected("bad_file_key:$key")
             refusePath(key)?.let { return Check.Rejected(it) }
             if (key.startsWith("overlay/")) {
                 // overlay carries engine/porter files only (the stage's tools/ and toolchain/ are symlinks)
