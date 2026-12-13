@@ -603,6 +603,19 @@ def nsp_versions(fam, builds):
     return out
 
 
+def provisional_stale(g_dir, fam, gamemod, want_pkg=None):
+    """Versions a cached provisional profile requires that are no longer in fam."""
+    if not (Path(g_dir) / 'game.tsv').exists():
+        return []
+    g = gamemod.load(g_dir)
+    builds = g.builds()
+    pkg_ver = want_pkg or g.get('package')
+    need = g.words('shader_versions')
+    versions = ([pkg_ver] if pkg_ver else []) + [v for v in need if v != pkg_ver]
+    have = nsp_versions(fam, builds)
+    return [v for v in versions if v not in have]
+
+
 def pick_nsps(fam, have, versions):
     """For each version to extract, (base game, update or None): v0 = the base game alone, v<N> = the base game + the update with version number N. When the base game is a merged dump,
     every version extracts from the base game's own file (the update's NCAs are in it): extract() runs that through nx_extract --merged"""
@@ -1784,7 +1797,12 @@ def main(args=None):
         if missing: raise BuildError(f'the current Python ({sys.executable}) is missing modules: {", ".join(missing)}')
         if not shutil.which('dotnet', path=env['PATH']): raise BuildError('dotnet not found (.NET SDK 10)')
         pdir = Path(os.path.expanduser(args.profile_out or PROFILE_OUT)).resolve() if (args.profile_out or PROFILE_OUT) else nsp_dir / f'{app:016X}_build' / 'profile'
-        if (pdir / f'{app:016X}' / 'game.tsv').exists() and not (args.survey_only or SURVEY_ONLY):
+        g_prov = pdir / f'{app:016X}'
+        stale = provisional_stale(g_prov, fam, gamemod, args.package or PACKAGE) if not (args.survey_only or SURVEY_ONLY) else []
+        if stale:
+            say(f'provisional profile for {app:016X} needs {", ".join(stale)}, which is no longer in the NSP folder: re-surveying')
+            (g_prov / 'game.tsv').unlink(missing_ok=True)
+        if (g_prov / 'game.tsv').exists() and not (args.survey_only or SURVEY_ONLY):
             say(f'no game profile for {app:016X}: reusing the provisional profile from the last run (delete it to survey again)')
         else:
             facts = survey(nsp_dir, app, fam, keys, repo, py, env)
