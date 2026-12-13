@@ -319,7 +319,7 @@ class RomfsAt(unittest.TestCase):
                                  'android.permission.INTERNET': None, 'android.permission.ACCESS_NETWORK_STATE': None,
                                  'android.permission.ACCESS_WIFI_STATE': None, 'android.permission.CHANGE_WIFI_MULTICAST_STATE': None})
         app = next(a for tag, a in els if tag == 'application')
-        self.assertIs(app['requestLegacyExternalStorage'], True); self.assertIs(app['debuggable'], False)
+        self.assertIs(app['requestLegacyExternalStorage'], True); self.assertIs(app['allowAudioPlaybackCapture'], True); self.assertIs(app['debuggable'], False)
 
 
 class Hold(unittest.TestCase):
