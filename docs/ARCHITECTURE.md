@@ -19,7 +19,7 @@ nxnative/  (our fork of seedds/nxnative + the Android port)
 |---|---|---|---|
 | **Core, shared** | `nxnative/dm/{host,gfx,tools,third_party}` | What every game and both platforms need. Android differences behind `DM_ANDROID` / `__APPLE__` / `DM_TARGET`. | Game-specific branches. |
 | **Core, Android runtime** | `nxnative/dm/android/` | Vulkan replay backend (`gfx_vk_*`), the OpenGL ES layer for GL games (`gl_android.c`: the device's EGL and GLES driver), one front end for both shapes (`front_android.c`: the upstream front converged onto a neutral core with the machine parts behind plain-data inputs (`front_input.h`: `dm_front_boot`, `dm_front_key/pointers/axes`, the lifecycle); the app's `:play` process loads `libdmhost.so` built with `--play` — the JNI adapter (`jni_android.c`) feeds the core, the front draws the gamepad and the menus itself, and the app draws only the assistant layer; an exported APK (`--lib`) runs the same front as a standalone NativeActivity and reads the game from its own external directory), the NDK build (`build.py`), the APK writer (`apk/mkapk.py`), the Vulkan shader bundle (`tools/shader_vk.py` makes it; `tools/dmsv.py` holds its format, writes it with each shader's SPIR-V zstd-compressed, and converts a bundle between version 1 and 2; `gfx_vk_shader.c` decompresses a shader when it is first made, with zstd's decompressor in `dm/third_party/zstd`), the profile's Android header (`tools/android_profile.py`), the gamepad's layouts (`overlay_default.tsv`: tablet and phone) and its themes (`themes/`: a sprite pack per design, and `themes.tsv`, the table of which game wears which; `themes/README.md`). | Code that depends on a game: no title IDs, game names or per-game branches in code (comments may name the game a rule was found with, as upstream's do). A game that needs something different gets a profile key. |
-| **Game profile** | `nxnative/dm/games/<title ID>/` | Data only: `game.tsv` (upstream keys), shader tables, `patches.py` (per-build rewriter cuts), per-build host rows (`fps_locks.tsv`: engine frame limits in game memory, `hle_fpslock.c`; `ue_malloc.tsv`: Unreal's allocator on a host zone, `hle_uemalloc.c`; `dm/games/game.py` writes them into the profile header), and `android.tsv` (Android keys, below). | Code paths; and the core holds no per-build rows (`tests/arch_rules.py`: no main build ID in core code). |
+| **Game profile** | `nxnative/dm/games/<title ID>/` | Data only: `game.tsv` (upstream keys), shader tables, `patches.py` (per-build rewriter cuts), per-build host rows (`fps_locks.tsv`: engine frame limits in game memory, `hle_fpslock.c`; `ue_malloc.tsv`: Unreal's allocator on a host zone, `hle_uemalloc.c`; `ue_cvars.tsv`: Unreal console variables raised in game memory, `hle_uecvar.c`; `dm/games/game.py` writes them into the profile header), and `android.tsv` (Android keys, below). | Code paths; and the core holds no per-build rows (`tests/arch_rules.py`: no main build ID in core code). |
 | **Port pipeline** | `porter/` | The stages that turn game files into the data pack; the toolchain check; the profile registry. Runs headless: the CLI, the phone app and the launcher all run the same pipeline. | UI. |
 | **Build configs** | the phone's `files/configs/` | A game's port fixes as one folder (`<title ID>--<label>/`: `manifest.json` + `profile/` tables + `overlay/` full-file copies of shared engine files): the tool tree stays read-only, a build stages a copy with the config laid over it, and a data pack records which config it was built from (`built_from`), so a rebuild compiles with that config again. The environment's rebuild never touches it. | Writing the tool tree locally; another game's files in a game's config. |
 | **ARM Linux launcher + runtime** | `launcher/`, `nxnative/dm/linux/` | The desktop shell of a machine that runs the games itself: the library of the ported games, the build page over `porter.phone_cli`, the settings, and the entries that put a game in Steam's library. The launcher is Python with PySide6 (Qt) on the system python3 (the early GTK 3 build is retired). The build page's first card is the machine's own side of a build (`launcher/hostdeps.py`): only the pieces the package does not carry, with the install command. The Linux runtime front end (`front_linux.c`: SDL3 window and input, audio, movie decode paths) builds with `build.py --os linux` and shares the host core with Android. | Pipeline logic (it calls the pipeline). The launcher draws no game picture and replays no shaders — the runtime front end does that. |
@@ -131,6 +131,23 @@ without the lock that serializes lifecycle changes.
 
 The shader translator's existing native-perspective compensation rule accepts either outer operand order in `(input * FragCoord.w) * (1 / FragCoord.w)`. Both alpha depth and material variants must reach the same native interpolated input; leaving the multiply/divide round trip in only one variant can change alpha coverage and retain old HDR colour. The FP32, input-load, FragCoord.w and constant-one guards remain in place.
 
+When a shader stage lacks required subgroup operations, `gfx_vk_subgroup.c`
+rewrites supported operations and built-ins to single-invocation behavior. Its
+successful rewrite report counts subgroup instructions and BuiltIn decorations
+in the original module; `gfx_vk_shader.c` logs it with the shader key, stage and
+available operation mask. This diagnostic does not change the rewritten shader
+or its cache identity, and cannot establish that scalarization preserves a
+particular game's multi-lane algorithm.
+
+Maxwell fragment shaders can also form coarse derivatives with indexed quad
+shuffles. A single-invocation fallback cannot read the neighboring pixel, so the
+shader translator recognizes that exact sequence and emits `OpDPdxCoarse` or
+`OpDPdyCoarse`, which need no subgroup operations. Near matches and other stages
+keep their shuffle. The translator sources that implement this are inputs of the
+shader chain version, so existing shader libraries are rebuilt. On Adreno 640
+with Turnip, where subgroups are compute-only, this removed Disco Elysium's
+block and triangle artifacts and its 219 fallback shaders.
+
 Opaque NVN sampler objects keep all sampler parameters after an eight-byte header, within the smallest public object's storage. Engines may hash the bytes after that header before calling `SamplerCompare`. Putting filtering or wrap parameters in the skipped header makes different sampler states collide, defeats cache reuse and can exhaust the game's descriptor pool. In Odyssey, duplicate entries accumulated during extended play and repeated scene loads, exhausted the sampler pool and returned sampler ID 0, producing ground grid artifacts. The builder, initializer, comparison, getters and both graphics backends share the same parameter structure; this layout rule does not change filtering defaults.
 
 On Adreno, eligible direct geometry draws separate buffer effects from rasterization
@@ -237,6 +254,8 @@ Shaders captured on the device: a game can set shaders whose code is in no game 
 | `env` | `<KEY>=<VALUE>`: a host switch the game needs on Android, written to the data pack's `env.txt`; only switches of scope `profile` in the settings registry (Settings, above) |
 | `overlay` | `<tablet\|phone> <control> <x> <y>`: moves one on-screen control of that layout (`dm/android/overlay_default.tsv`) to x, y as fractions of the window, compiled into `android_profile.h` |
 
+The shared `game.tsv` key `online_sdk 1` packs the game's online SDK NRO (Epic Online Services) instead of refusing it, for a game that crashes without it (Teenage Mutant Ninja Turtles: Shredder's Revenge calls a null online object at its start-up); the profile's `env` row `DM_ONLINE_SDK=1` then lets the host load it (`hle_ro.c`). Other games keep the refusal.
+
 Per-build knowledge stays where upstream keeps it: the rewriter's cuts in `patches.py` / `dm/tools/sdk_patches.py`, keyed by build ID.
 
 The rewrite warns when an external (including provisional) profile contains a
@@ -262,6 +281,14 @@ no panel for them. A cheat file written on the phone has nothing to run it - the
 fetching one. The host keeps the pieces other things use (the tables of the places a cheat must not write, the
 write path into the code pages); they are upstream's code and stay as they are.
 
+### Observation gates after removed calls
+
+Observation gates require a function entry, a preceding `BL` call boundary, or a proof that x9–x17 are unread before the next call. A build-keyed cut that replaces a checked original `BL` with a `NOP` retains the original call boundary; a different replacement does not. The rewriter records only the original boundary at registered observation sites before applying cuts, and still checks the cut bytes, observation instruction and rewrite-site conflicts. This lets an allocator observation replace a removed constructor call without treating arbitrary NOPs as safe gate sites.
+
+### Unreal heap alignment
+
+The host Unreal allocator (`dm/host/hle_uemalloc.c`) provides at least 16-byte alignment, including requests smaller than 16 bytes. Android jemalloc has an eight-byte tiny size class, so on Android every allocation and nonzero reallocation goes through the aligned allocation path (`zone_alignment_suffices`), whatever the requested size; elsewhere a 16-byte request uses the native allocator directly. Shrinking a block preserves that minimum too, and reallocating an existing block to zero still frees it. This matters for PhysX, whose allocator wrapper can report a misaligned non-null result and return null to a caller that expects allocation to succeed.
+
 ## The port
 
 `python -m porter port <game file> -k <prod.keys>` (the phone app's **Port** action) runs these stages. The slow ones (extraction, rewrite, shader split, the translator build, the Vulkan shaders) keep their output with a key of their inputs and are skipped on the next run when the key is unchanged; the host build is incremental (`build.py`), and the data pack is made again each time. The manifest records `profile_h` (the hash of the `game_profile.h` the host was built from — the alias headroom is in there) and the RomFS's place: together these are the pack's **build fingerprint**; the runtimes folder's `build.json` carries the same. The fingerprint is a record, not a gate: the app loads a runtime whose marker is in place and **never rebuilds it for a version difference — an app update leaves every installed game alone**. A rebuild happens only when the runtime is missing or incomplete (the host or a hook is gone, so nothing can load), or when the player asks for one, during the game page's loading phase - there is no separate update button or foreground service any more. Completed packs run without source files or a build workspace.
@@ -277,6 +304,13 @@ module at a time. Direct callers that omit `J` retain the CPU-based default
 (at least two workers, or four if the CPU count is unavailable). This limits
 concurrent processes, not the memory used by one module. Changing the count
 does not invalidate completed rewrite outputs.
+
+The shared rewriter recognizes indirect `br x18` tail calls after fixed-size
+stack frames as well as the existing terminal and post-index frame-pop forms.
+The fixed-frame form requires matching stack allocation/deallocation and saved
+frame/link registers, an unclobbered pointer load (`ldr` or `ldp`), and control
+flow that cannot skip the load or frame restore. Unproven frame aliases, stack
+stores and control flow remain rejected; unknown jumps still stop rewriting.
 
 Shader reuse checks the generated bundle against its receipt. Windows uses size
 and modification time for the fast path. POSIX also checks change time and file

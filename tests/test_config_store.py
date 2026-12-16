@@ -167,6 +167,21 @@ class ConfigStoreTest(unittest.TestCase):
         # the tool tree is untouched
         self.assertEqual((self.tool / 'nxnative/dm/android/gfx.c').read_text(), 'int gfx;\n')
 
+    def test_stage_keeps_linux_front_for_desktop_builds(self):
+        """dm/linux must not be dropped from the stage: the desktop launcher rebuilds the
+        runtime with --os linux, which compiles the linux front end and needs
+        linux/include's stand-ins for the Android headers (regression 2026-12-04: a
+        staged edge rebuild died on 'android/hardware_buffer.h not found')."""
+        (self.tool / 'nxnative/dm/linux/include/android').mkdir(parents=True)
+        (self.tool / 'nxnative/dm/linux/include/android/hardware_buffer.h').write_text('# shim\n')
+        folder = self.make_config()
+        cs.record_files(folder, tool=self.tool)
+        stage = cs.stage_for_build(folder, self.tool, self.tmp)
+        self.addCleanup(lambda: __import__('shutil').rmtree(stage, ignore_errors=True))
+        self.assertTrue((stage / 'nxnative/dm/linux/include/android/hardware_buffer.h').is_file())
+        # the Apple front end stays out: no line on this fork compiles it
+        self.assertFalse((stage / 'nxnative/dm/ios').exists())
+
     def test_touches_porter(self):
         folder = self.make_config()
         self.assertFalse(cs.touches_porter(folder))
@@ -212,7 +227,8 @@ class ConfigStoreTest(unittest.TestCase):
         self.addCleanup(lambda: __import__('shutil').rmtree(stage, ignore_errors=True))
         self.assertFalse((stage / 'nxnative/docs').exists())
         self.assertFalse((stage / 'nxnative/dm/ios').exists())
-        self.assertFalse((stage / 'nxnative/dm/linux').exists())
+        # dm/linux must ride along: the desktop launcher builds --os linux from the stage
+        self.assertTrue((stage / 'nxnative/dm/linux').exists())
         self.assertEqual((stage / 'nxnative/dm/games/linux/data.tsv').read_text(), 'x\n')
         self.assertEqual((stage / 'nxnative/dm/android/gfx.c').read_text(), 'int gfx;\n')
 
@@ -233,6 +249,27 @@ class ConfigStoreTest(unittest.TestCase):
         self.addCleanup(lambda: __import__('shutil').rmtree(stage, ignore_errors=True))
         (stage / 'nxnative/dm/games/game.py').write_text('# build wrote here\n')
         self.assertEqual((self.tool / 'nxnative/dm/games/game.py').read_text(), '# machinery\n')
+
+    def test_the_global_edge_folder_works_without_a_game_prefix(self):
+        # configs/edge: the global config - one folder bound to that plain name, no <tid>-- prefix.
+        # stage/digest/drift are folder-level and work unchanged; the per-game listing skips it.
+        edge = self.root / 'edge'
+        (edge / 'overlay/nxnative/dm/android').mkdir(parents=True)
+        (edge / 'overlay/nxnative/dm/android/gfx.c').write_text('int gfx; // global fix\n')
+        cs.write_manifest(edge, {'schema': cs.SCHEMA, 'title': 'global fix', 'files': {}, 'base_refs': {}})
+        man = cs.record_files(edge, tool=self.tool)
+        self.assertEqual(man['title'], 'global fix')
+        self.assertEqual(cs.config_digest(edge), cs.digest_of(man['files']))
+        self.assertEqual(cs.drift(edge, self.tool), [])
+        # an APK update touching the overlaid file drifts the global config too
+        (self.tool / 'nxnative/dm/android/gfx.c').write_text('int gfx; // upstream changed\n')
+        self.assertEqual(cs.drift(edge, self.tool), ['nxnative/dm/android/gfx.c'])
+        stage = cs.stage_for_build(edge, self.tool, self.tmp)
+        self.addCleanup(lambda: __import__('shutil').rmtree(stage, ignore_errors=True))
+        self.assertEqual((stage / 'nxnative/dm/android/gfx.c').read_text(), 'int gfx; // global fix\n')
+        self.assertEqual((self.tool / 'nxnative/dm/android/gfx.c').read_text(), 'int gfx; // upstream changed\n')
+        # the per-game listing never shows it (no <tid>-- prefix)
+        self.assertEqual(cs.list_configs(self.root, TID), [])
 
 
 if __name__ == '__main__':

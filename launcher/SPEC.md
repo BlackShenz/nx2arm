@@ -1,8 +1,9 @@
 # The launcher's SPEC
 
 The launcher is the ARM Linux line's front door: a desktop app whose library runs the
-ported games and whose build page makes new packs from a game dump. The player sees two
-tabs — **Library** and **Build** — exactly like the Android app's home.
+ported games and whose build page makes new packs from a game dump. The player sees three
+tabs — **Library**, **Build** and **Community** — the first two exactly like the Android
+app's home, the third the publish site's config packages (the phone's community page).
 
 ## The shape we ship (decided 2026-11-28)
 
@@ -53,6 +54,12 @@ tabs — **Library** and **Build** — exactly like the Android app's home.
     engine/nxnative/                  # the engine tree's writable copy (AppImage runs;
                                       # a checkout uses its own tree)
     firmware/                         # the imported firmware zip, unpacked flat
+    configs/                          # the build configs (porter/config_store.py's root):
+        edge/                         # the built-in edge config, seeded from the package
+        <title ID>--<label>/          # an imported config (a fix session's, a shared package)
+        .edge-seeded                  # the seed marker: a deleted edge stays deleted
+    community/                        # the community page's cache: games.json (+ its fetch
+                                      # stamp) and the downloaded packages on their way in
 
 ~/.local/state/nx2a/
     logs/games/<title>-<name>-<stamp>.log   # one per run, kept (run records, not data)
@@ -115,11 +122,16 @@ Rules the whole code holds to:
 - **The window's own chrome is minimize and close only**: it opens maximized (DroidDeck's
   compositor scales a screen-sized window, text with it) and its size is not the user's
   to change — no maximize control, no resize grips, no double-click maximize.
-- **The manage menu's runtime rebuild runs in place** (no jump to the Build page): the
-  porter runs on the Build page's machinery off-screen while the card shows a walking-dots
-  busy state and Run waits; a toast (auto-closing, never modal) carries the end — a cancel
-  the player did themselves stays quiet. The rebuild uses the profile the pack itself
-  carries; there is no profile fingerprint check and no drift question.
+- **The manage menu's runtime rebuild runs in place** (no jump to the Build page): a
+  choice sheet first asks which build config to compile with — the same rows the Build
+  page's selector offers (`configs.choice_rows`: main, the built-in edge, the game's own
+  configs), pre-selected with the config the pack records in its `built_from` (main when
+  that folder is gone); an explicit `main` pick is passed as `--config main`, while no
+  choice sheet pick would mean the porter's own fallback. The porter then runs on the
+  Build page's machinery off-screen while the card shows a walking-dots busy state and
+  Run waits; a toast (auto-closing, never modal) carries the end — a cancel the player
+  did themselves stays quiet. The rebuild uses the profile the pack itself carries;
+  there is no profile fingerprint check and no drift question.
 - **The manage menu's re-port only fills the form**: the remembered source file and the
   last port's options go back on the Build page and the player is taken there — nothing
   starts by itself. A pack with no remembered source, or one whose source file is gone,
@@ -140,6 +152,87 @@ Rules the whole code holds to:
   packed RomFS copies, the shader work) — the confirm dialog says so, and the remembered
   port source and the run logs stay. Removing from the library (the rename-away) touches
   neither the pack's files nor the work folder.
+
+## The build configs (decided 2026-12-04)
+
+The porter's configs root (`porter/config_store.py`) lives at
+`~/.local/share/nx2a/configs/`, next to the library. `runner.porter_env` injects it as
+`NX2A_CONFIGS` into every porter child (and `run_text`/`run_json`), so the build page's
+picker and the porter's `--config` resolution read the same variable — an override lands
+both on the same folders. The folder is created lazily on first use (the seed, an
+import); the picker lists an empty one happily.
+
+- **The Build page's options card carries a 构建配置 selector** (a button opening a
+  choice sheet — a QComboBox's dropdown is an xdg_popup, which gamescope kills): **main**
+  (the default; no folder, no `--config` flag), **edge** (the built-in upstream-merge
+  config, listed while a valid one sits in the configs folder), then the inspected game's
+  own configs (`config_store.list_configs` on the title ID the inspect read; an
+  experimental port with no configs simply leaves the two built-ins). The choice is a
+  per-game option: it persists in `sources.json` with the rest and comes back on a
+  re-port. A choice whose folder is gone falls back to main at the next inspect (a
+  per-game choice is kept while no game is read, so the re-port's prefill survives until
+  then), and Start refuses with a message if it vanishes mid-way — never a silent build
+  with another config.
+- **A picked config that drifts shows the app's badge words** (`config_store.drift`
+  against the porter root — the tree the build runs from): a small note beside the
+  selector, and the same badge on the settings page's rows.
+- **Settings → 构建配置 manages the folders**: main (built in, not deletable), edge
+  (deletable), and every imported config (`<title ID>--<label>`, with its description
+  and drift badge). Delete removes the folder (the app `Configs.delete`'s semantics);
+  packs already built with a config are not touched. **导入配置…** takes a config folder
+  or a `.zip` (the folder zipped flat — the phone's package shape — or zipped whole):
+  the manifest is validated (present, a known schema, every listed file's sha256
+  matching, the content paths under `profile/`/`overlay/` with overlay targets the
+  porter may carry), then the config lands under its own name — a `<tid>--<label>` name
+  is kept (the manifest's game must agree), anything else files under the manifest's
+  game. An existing name asks replace/cancel; an invalid package errors and lands
+  nothing. Only the manifest-listed files (plus `spec.md`) are copied — an extra file
+  that rode along does not travel.
+- **The package stages `configs/edge`** (see
+  [packaging/arm-linux/README.md](../packaging/arm-linux/README.md)); the launcher seeds
+  it into the configs home at startup. An existing local edge is never overwritten, and
+  the `.edge-seeded` marker (the payload's digest) keeps a deleted edge deleted until a
+  package brings a different one. Seeding is silent and never blocks the start.
+
+## The community page (decided 2026-12-04)
+
+The third tab browses the publish site's config packages
+(`zfitness.github.io/nx2a-config-packages/games.json`) and lands them in the configs
+home — the desktop side of the phone's community page, with the same rules
+(`launcher/community.py`, Qt-free; the page is `launcher/ui/community_page.py`).
+
+- **The index is cached with a TTL** (6 h, `community/games.json` + its fetch stamp):
+  inside the TTL the page reads the cache, past it the page fetches again, and when the
+  network is away the last fetched list still serves, marked stale. A broken answer is
+  never written over the cache. The list loads on the page's first show, not at the
+  launcher's start; the refresh button fetches past the TTL. The search filters by the
+  name in either language or the title ID.
+- **A row says what the package is**: the name in the launcher's language, the status
+  (verified / compile-verified / pending — an unknown word reads as pending), the
+  source (the index's label, or "a player's fix" for kind user), and the adapted-against
+  version when it is a *known* mismatch with this machine's porter version (the app's
+  `Configs.fitsApp` rule: a package without a version is no verdict).
+- **A download asks for its route first** (the phone's picker): auto (the direct URL
+  first, the four proxy lines after it), the direct link, or one of the proxies
+  (GH-Proxy, GH-Proxy 2, LLKK, GitMirror — the names the publish site uses). A picked
+  route tries its one URL only; the route that last succeeded is remembered in
+  `launcher.json` (`community_route`) and pre-selected next time. The transfer runs on a
+  worker thread with its events on a queue the interface drains (the runner's pattern),
+  shows its progress on the row, and can be cancelled at the next chunk, between the
+  retry attempts, after the connect, and at the download→import boundary (a stuck
+  connection still waits out the 60 s socket timeout first); the row confirms the
+  cancel at once and reports it when the worker stops. One download at a time.
+- **The finished package goes through the community import's red lines** before it
+  lands as `configs/<tid>--community` (one slot per game): no keys, no game files (by
+  name, suffix and content magic), no paths that escape, schema `nx2a.config.v2` only,
+  every listed file's sha256 matching. The same content already here under any folder
+  changes nothing; a taken community slot asks replace/cancel (the package is kept for
+  the replace, swept either way after). An imported row becomes **去构建页选择** and the
+  Build page's config selector lists the config from then on.
+- **The about card is words only**: what an ai-fix config is and how a fix is shared
+  (fork the repository, change the game's folder under `configs/`, self-check with
+  `tools/config_unpack.py --dry-run`, paste the report into the PR; the red lines). No
+  part of the contribution flow is integrated.
 
 ## The two entries (decided 2026-11-29; the run-mode switch removed 2026-11-29)
 
@@ -180,8 +273,12 @@ Existing, reused: `ui/` (five pages), `runner.py`, `library.py`, `settings.py`,
 `steam.py`, `appimage.py`, the single-instance lock, `packaging/arm-linux/build_appimage.py`.
 
 New: `buildjob.py` (the pipeline driver for the Build page: process handle, stage events,
-staging-then-move, cancel). Everything else is adjustment to the layout above and the
-usual Qt polish of the library grid.
+staging-then-move, cancel), `configs.py` (the build configs' desktop side: the seed, the
+import's validation, the delete — the folder format itself is porter/config_store.py's),
+`community.py` + `ui/community_page.py` (the community tab: the index's cache, the
+download routes, the import's red lines).
+Everything else is adjustment to the layout above and the usual Qt polish of the library
+grid.
 
 ## Out of scope (deliberately)
 

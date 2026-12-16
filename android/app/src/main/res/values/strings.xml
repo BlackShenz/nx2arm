@@ -475,6 +475,9 @@
     <string name="lib_export_build_core_confirm">Export the build pack this game was built with? The archive lands in Downloads and can be imported on another phone as a sibling config.</string>
     <string name="build_core_title">Choose the build pack</string>
     <string name="build_core_main">Built-in (main)</string>
+    <string name="build_core_main_desc">The frozen trunk — every AI porting config builds on it</string>
+    <string name="build_core_edge_desc">The aggressive line — new games and features, not fully tested</string>
+    <string name="build_core_global">Global</string>
     <string name="build_core_browse_all">Browse all</string>
     <string name="build_core_card_hint">If the built-in pack fails to build or the game crashes, try a build pack fixed by someone else — tap Browse all to download one. Manage and delete in Settings → Build packs.</string>
     <string name="build_core_manage">Manage build packs (delete)…</string>
@@ -567,6 +570,13 @@
     <string name="lib_apk_channel_unpaired">Not paired: type the code into the notification</string>
     <string name="lib_apk_refresh">Refresh</string>
     <string name="lib_apk_channel_body">Install and data ride on Wireless debugging. Pair first: Settings › Developer options › Wireless debugging › Pair device with pairing code, and type the code into the notification.</string>
+    <string name="lib_apk_channel_shizuku_body">Install and data ride on Shizuku\'s shell (the same rights adb has). Shizuku\'s app must have its server running; the permission is one tap in Shizuku\'s own dialog.</string>
+    <string name="lib_apk_channel_shizuku_off">Shizuku is not running. Open the Shizuku app and start the server, then come back to refresh.</string>
+    <string name="lib_apk_channel_shizuku_unpaired">Not allowed yet: tap Authorize and allow it in Shizuku\'s dialog</string>
+    <string name="lib_apk_open_shizuku">Open Shizuku</string>
+    <string name="lib_apk_grant">Authorize</string>
+    <string name="lib_apk_use_shizuku">Use Shizuku</string>
+    <string name="lib_apk_use_wireless">Use Wireless debugging</string>
     <string name="lib_apk_next">Next</string>
     <string name="lib_apk_field_version">Version</string>
     <string name="lib_apk_version_used">This version has been exported already. It installs fine over the old one; pick another if you want to tell them apart.</string>
@@ -828,6 +838,10 @@
     <string name="agent_usage_tokens_cost">%1$s tokens · $%2$.2f</string>
     <string name="agent_usage_split">in %1$s · out %2$s · cache read %3$s</string>
     <string name="agent_usage_split_write">· cache write %1$s</string>
+    <string name="agent_usage_compact">Compact context now</string>
+    <string name="agent_usage_compacting">Compacting…</string>
+    <string name="agent_usage_compact_failed">Compaction failed — the conversation is unchanged</string>
+    <string name="agent_compaction_label">Context compacted · the engine\'s summary of the earlier turns</string>
     <string name="agent_run_running_for">running %1$s</string>
     <string name="agent_case_fixed">fixed</string>
     <string name="agent_case_fixed_hint">the case is fixed — run it and see</string>
@@ -874,6 +888,8 @@
     <string name="agent_model_fetch_needs_key">The key is needed first</string>
     <string name="agent_model_engine_failed">The engine gave no list: %1$s</string>
     <string name="agent_model_not_in_engine">The engine\'s catalog does not have this model</string>
+    <string name="agent_model_context_window">Context window (tokens, optional)</string>
+    <string name="agent_model_context_window_hint">A model the engine does not know counts as 128K — fill in the model\'s real window (e.g. 1000000)</string>
     <string name="agent_model_test_ok">It works · %1$d ms</string>
     <string name="agent_model_test_needs_all">The endpoint, the key and the model are all needed first</string>
     <string name="agent_model_bad_key">The key is not valid</string>
@@ -955,4 +971,60 @@
     <string name="agent_copied">Copied</string>
     <string name="agent_panel_collapse">Collapse the assistant</string>
     <string name="agent_panel_expand">Open the full chat</string>
+
+    <!-- The community page: browse and download the config packages -->
+    <string name="app_tab_community">Community</string>
+    <string name="community_search_hint">Search name / title ID…</string>
+    <string name="community_count">%1$d configs</string>
+    <string name="community_refresh">Refresh the list</string>
+    <string name="community_loading">Fetching the list…</string>
+    <string name="community_offline">Offline: showing the last fetched list</string>
+    <string name="community_load_failed">The list could not be fetched. Check the network and retry.</string>
+    <string name="community_retry">Retry</string>
+    <string name="community_no_match">No games match the search</string>
+    <string name="community_route_title">Choose a download route</string>
+    <string name="community_route_auto">Auto</string>
+    <string name="community_route_auto_hint">Direct first, the proxies when it fails</string>
+    <string name="community_route_direct">Direct</string>
+    <string name="community_download">Download</string>
+    <string name="community_imported">Imported</string>
+    <string name="community_go_builds">Pick it on the Builds page</string>
+    <string name="community_import_done">Imported as %1$s</string>
+    <string name="community_import_same">The same config is already here</string>
+    <string name="community_import_rejected">The package was refused: %1$s</string>
+    <string name="community_download_failed">The download failed: %1$s</string>
+    <string name="community_conflict_title">Replace the config?</string>
+    <string name="community_conflict_text">%1$s already has a community config. Replace it with the downloaded one?</string>
+    <string name="community_replace">Replace</string>
+    <string name="community_status_verified">verified</string>
+    <string name="community_status_compile_verified">compile-verified</string>
+    <string name="community_status_pending">pending</string>
+    <string name="community_source_user">User submission</string>
+    <string name="community_base">base %1$s</string>
+    <string name="community_base_mismatch">Adapts to nx2Arm %1$s</string>
+    <string name="community_menu_redownload">Download again</string>
+    <string name="community_menu_ai_fix">About AI fixes</string>
+    <string name="community_menu_upload">Share your fix</string>
+
+    <!-- The community tutorial: a full-screen dialog (the entries open it at a chapter) -->
+    <string name="community_tutorial">How the community configs work</string>
+    <string name="tutorial_title">Community configs: the tutorial</string>
+    <string name="tutorial_close">Close the tutorial</string>
+    <string name="tutorial_use_title">Use a config</string>
+    <string name="tutorial_use_p1">The Community tab lists the configs the publish site carries, one per game. Search by name or title ID. A card says where the config came from (an upstream porting PR or a user submission), which nx2Arm version it was adapted against, and how far it was verified: verified on a device, compile-verified, or pending.</string>
+    <string name="tutorial_use_p2">Download fetches the package (the direct link first, proxy mirrors when it fails) and imports it as the game\'s community config. When the game already has one, you are asked before it is replaced.</string>
+    <string name="tutorial_use_p3">Pick the config on the Builds page (the build pack card\'s dropdown) and rebuild the runtime. A card warning that the config adapts to another nx2Arm version was made for a different app version: it may still build, but a config adapted to your version is the safer pick.</string>
+    <string name="tutorial_import_title">Import a package</string>
+    <string name="tutorial_import_p1">Downloading on the Community tab imports in one step. A package zip you already have goes in through Settings → Build packs → Import, or the import button on the Builds page\'s build pack card. A manual import parks the config beside the existing ones (never merging, never overwriting); when the same content is already here, nothing moves.</string>
+    <string name="tutorial_import_p2">A config package is a zip with manifest.json at its root (schema nx2a.config.v2, a sha256 for every file), the profile/ tables, the overlay/ engine or porter files, and optionally spec.md, the fix\'s own notes.</string>
+    <string name="tutorial_import_p3">The red lines refuse a package on the spot: keys (prod.keys and friends), game files (NSP/XCI/NSO/NSZ and friends, by name or by content), and paths escaping the package. A refused package lands nothing.</string>
+    <string name="tutorial_export_title">Export a config</string>
+    <string name="tutorial_export_p1">Settings → Build packs exports a game\'s config: the share button on its row packs the config folder (the manifest, profile/, overlay/, and spec.md when there is one) into a &lt;title ID&gt;-config.zip in Download/nx2android/gamespec/. The export is a snapshot; the config itself stays.</string>
+    <string name="tutorial_export_p2">The global config (edge) is not exported from that page; the export buttons are on the per-game rows.</string>
+    <string name="tutorial_upload_title">Share your fix</string>
+    <string name="tutorial_upload_p1">A config marked ai-fix was repaired by the AI assistant on a player\'s phone: open the assistant on the game\'s page, describe the problem, and it reads the logs, patches the game\'s profile or the engine, and verifies the fix on the device. A fixed package can be shared like any other config.</string>
+    <string name="tutorial_upload_p2">To share yours: fork zFitness/nx2a-config-packages, change the game\'s folder under configs/ (a gamespec package merges with the ingest tool), check the package with python3 tools/config_unpack.py --dry-run and paste the report into the pull request. One title ID has at most one config in the repository.</string>
+    <string name="tutorial_upload_p3">The gate\'s red lines: no keys, no game files, no escaping paths; a binary main-patch is not a source fix and is not accepted.</string>
+    <string name="tutorial_link_site">Game list and downloads: zfitness.github.io/nx2a-config-packages</string>
+    <string name="tutorial_link_repo">The contribution guide (README): github.com/zFitness/nx2a-config-packages</string>
 </resources>

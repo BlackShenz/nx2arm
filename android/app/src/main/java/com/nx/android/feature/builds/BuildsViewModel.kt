@@ -91,6 +91,9 @@ class BuildsViewModel @Inject constructor(
     /** What the selected game file holds (the porter's own reading of it) */
     val gameInfo = GameInfoReader(inspector, viewModelScope)
 
+    /** 轻量重读的门：记住上一次 inspect 用的构建核心（setTarget 与选择器重跑共用，同一核心不重复读） */
+    private val coreGate = CoreReadGate()
+
     /** A message for the screen: the counter gives every notice its own, so the same one can come twice. */
     var noticeSeq by mutableStateOf(0)
         private set
@@ -117,6 +120,10 @@ class BuildsViewModel @Inject constructor(
 
     /** 构建核心选择器的数据：目标游戏的全部配置（识别出 title ID 后读取），以及各有没有漂移 */
     var buildCores by mutableStateOf<List<com.nx.android.data.Configs.Entry>>(emptyList())
+        private set
+
+    /** 全局配置（configs/edge）：存在时进选择弹框的「全局」组（与游戏无关，title ID 未识别也照读） */
+    var buildCoreEdge by mutableStateOf<com.nx.android.data.Configs.Entry?>(null)
         private set
     var coreDrift by mutableStateOf<Set<String>>(emptySet())
         private set
@@ -157,16 +164,14 @@ class BuildsViewModel @Inject constructor(
         }
     }
 
-    /** 读这局有哪些构建包（纯文件读取，IO 线程）；没有 title ID（新游戏还没识别）就是空 */
+    /** 读这局有哪些构建包（纯文件读取，IO 线程）：本游戏配置 + 全局 edge + 漂移（edge 也查） */
     private fun loadBuildCores(titleId: String) {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val list = if (titleId.isBlank()) emptyList()
-                else com.nx.android.data.Configs.list(paths.configs, titleId)
-            val drift = list
-                .filter { com.nx.android.data.Configs.drift(File(paths.configs, it.name), paths.tool).isNotEmpty() }
-                .map { it.name }.toSet()
-            buildCores = list
-            coreDrift = drift
+            // 三组组装与重建运行库的弹窗共用（Configs.coreChoices）：空 title ID 时 configs 为空、edge 照读
+            val choices = com.nx.android.data.Configs.coreChoices(paths.configs, paths.tool, titleId)
+            buildCores = choices.configs
+            buildCoreEdge = choices.edge
+            coreDrift = choices.drifted
         }
     }
 
@@ -176,7 +181,24 @@ class BuildsViewModel @Inject constructor(
         preparedConfigWasMissing = savedConfigMissing
         preparing = file != null
         library.buildsTarget = file
-        if (file == null) gameInfo.clear() else gameInfo.read(file, prefs.keys)
+        if (file == null) {
+            coreGate.reset()
+            gameInfo.clear()
+        } else {
+            // 新文件必读:按当前选定的构建核心读(生效树口径,与选择器重跑同一个门)
+            coreGate.reset()
+            val core = (config ?: library.configOf(file)).buildCore
+            if (coreGate.due(core)) gameInfo.read(file, prefs.keys, core)
+        }
+    }
+
+    /**
+     * 切换构建包后的轻量重读：所选配置自带 profile/<tid>/ 时生效树里就有了这局的档案，
+     * 「尚未适配」的判定要按新树重算（它驱动实验勾选与构建参数，不是展示层）。
+     * 与 setTarget 的首轮共用一个门：同一核心不重复读，不循环。
+     */
+    fun reinspectForConfig(file: File, config: String) {
+        if (coreGate.due(config)) gameInfo.read(file, prefs.keys, config)
     }
 
     fun buildStarted() { preparing = false }
@@ -208,5 +230,22 @@ class BuildsViewModel @Inject constructor(
         preparedConfig = updated
         notice = BuildsNotice.EXPERIMENTAL_AUTO
         noticeSeq++
+    }
+}
+
+/**
+ * The gate of the light re-read: the build core the last inspect ran with. A read is due only when
+ * the core changed - the first read after setTarget and the picker's re-reads share the gate, so a
+ * core never gets read twice in a row (and a re-read never loops: the read itself changes no core).
+ */
+internal class CoreReadGate {
+    private var last: String? = null
+
+    /** Due when the core differs from the last read's (a reset gate is always due); remembers it. */
+    fun due(config: String): Boolean = (last != config).also { if (it) last = config }
+
+    /** A new target file: the next read is due whatever the core is. */
+    fun reset() {
+        last = null
     }
 }

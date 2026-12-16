@@ -18,7 +18,7 @@
 
 | 🎮 **游戏数量** | 📱 **安卓 + ARM Linux** | 🤖 **内置 Agent** | 📚 **移植案例与文档** |
 |:---:|:---:|:---:|:---:|
-| **[<!-- count:ported -->100 / 206<!-- /count --> 个档案](docs/PORT_CHECKLIST.md)**<br>所有游戏都可以尝试移植 | 手机 APK 与 ARM64 Linux 启动器（AppImage）<br>同一套移植流水线，设备自己构建 | 跑在设备自己的 Linux 环境里<br>离线案例知识库，自己读日志排错 | [移植指南](docs/PORTING_GUIDE.md) · [完整清单](docs/PORT_CHECKLIST.md)<br>[快速开始](docs/GETTING_STARTED.md) |
+| **[<!-- count:ported -->119 / 220<!-- /count --> 个档案](docs/PORT_CHECKLIST.md)**<br>所有游戏都可以尝试移植 | 手机 APK 与 ARM64 Linux 启动器（AppImage）<br>同一套移植流水线，设备自己构建 | 跑在设备自己的 Linux 环境里<br>离线案例知识库，自己读日志排错 | [移植指南](docs/PORTING_GUIDE.md) · [完整清单](docs/PORT_CHECKLIST.md)<br>[快速开始](docs/GETTING_STARTED.md) |
 
 </div>
 
@@ -163,7 +163,7 @@ PC 端工具由上游 nx2android 发布；本仓库的发布页放 APK、档案�
 
 ## 游戏
 
-移植器自带 **<!-- count:ported -->100 / 206<!-- /count -->** 个档案，所有游戏都可以尝试移植。这里不逐款罗列：每款游戏的状态、版本、实测设备与署名都在 [docs/PORT_CHECKLIST.md](docs/PORT_CHECKLIST.md)。
+移植器自带 **<!-- count:ported -->119 / 220<!-- /count -->** 个档案，所有游戏都可以尝试移植。这里不逐款罗列：每款游戏的状态、版本、实测设备与署名都在 [docs/PORT_CHECKLIST.md](docs/PORT_CHECKLIST.md)。
 
 ## 限制
 
@@ -236,11 +236,13 @@ Switch、NVN 以及这份 README 里出现的游戏名称，是任天堂和各�
 <table>
   <tbody>
     <tr>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/shirai91"><img src="https://avatars.githubusercontent.com/u/8848513?v=4&size=100" width="100px" height="100px" alt="Tung Pham"/><br /><sub><b>Tung Pham</b></sub></a><br /><a href="https://github.com/zFitness/nx2androidX/commits?author=shirai91" title="Code">💻</a> <a href="https://github.com/zFitness/nx2androidX/commits?author=shirai91" title="Documentation">📖</a> <a href="https://github.com/zFitness/nx2androidX/commits?author=shirai91" title="Tests">⚠️</a> <a href="https://github.com/zFitness/nx2androidX/pulls?q=is%3Apr+reviewed-by%3Ashirai91" title="Reviewed Pull Requests">👀</a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/zFitness"><img src="https://avatars.githubusercontent.com/u/41500499?v=4&size=100" width="100px" height="100px" alt="zfitness"/><br /><sub><b>zfitness</b></sub></a><br /><a href="https://github.com/zFitness/nx2androidX/commits?author=zFitness" title="Code">💻</a> <a href="https://github.com/zFitness/nx2androidX/commits?author=zFitness" title="Documentation">📖</a> <a href="https://github.com/zFitness/nx2androidX/commits?author=zFitness" title="Tests">⚠️</a> <a href="https://github.com/zFitness/nx2androidX/pulls?q=is%3Apr+reviewed-by%3AzFitness" title="Reviewed Pull Requests">👀</a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/15622162922"><img src="https://avatars.githubusercontent.com/u/49612681?v=4&size=100" width="100px" height="100px" alt="15622162922"/><br /><sub><b>15622162922</b></sub></a><br /><a href="https://github.com/zFitness/nx2androidX/commits?author=15622162922" title="Code">💻</a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/mijuu"><img src="https://avatars.githubusercontent.com/u/3092175?v=4&size=100" width="100px" height="100px" alt="Raymond"/><br /><sub><b>Raymond</b></sub></a><br /><a href="https://github.com/zFitness/nx2androidX/commits?author=mijuu" title="Code">💻</a> <a href="https://github.com/zFitness/nx2androidX/commits?author=mijuu" title="Tests">⚠️</a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/MWadstein"><img src="https://avatars.githubusercontent.com/u/5479920?v=4&size=100" width="100px" height="100px" alt="Mathew Wadstein"/><br /><sub><b>Mathew Wadstein</b></sub></a><br /><a href="https://github.com/zFitness/nx2androidX/commits?author=MWadstein" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/shirai91"><img src="https://avatars.githubusercontent.com/u/8848513?v=4&size=100" width="100px" height="100px" alt="Tung Pham"/><br /><sub><b>Tung Pham</b></sub></a><br /><a href="https://github.com/zFitness/nx2Arm/commits?author=shirai91" title="Code">💻</a> <a href="https://github.com/zFitness/nx2Arm/commits?author=shirai91" title="Documentation">📖</a> <a href="https://github.com/zFitness/nx2Arm/commits?author=shirai91" title="Tests">⚠️</a> <a href="https://github.com/zFitness/nx2Arm/pulls?q=is%3Apr+reviewed-by%3Ashirai91" title="Reviewed Pull Requests">👀</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/zFitness"><img src="https://avatars.githubusercontent.com/u/41500499?v=4&size=100" width="100px" height="100px" alt="zfitness"/><br /><sub><b>zfitness</b></sub></a><br /><a href="https://github.com/zFitness/nx2Arm/commits?author=zFitness" title="Code">💻</a> <a href="https://github.com/zFitness/nx2Arm/commits?author=zFitness" title="Documentation">📖</a> <a href="https://github.com/zFitness/nx2Arm/commits?author=zFitness" title="Tests">⚠️</a> <a href="https://github.com/zFitness/nx2Arm/pulls?q=is%3Apr+reviewed-by%3AzFitness" title="Reviewed Pull Requests">👀</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/15622162922"><img src="https://avatars.githubusercontent.com/u/49612681?v=4&size=100" width="100px" height="100px" alt="15622162922"/><br /><sub><b>15622162922</b></sub></a><br /><a href="https://github.com/zFitness/nx2Arm/commits?author=15622162922" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/mijuu"><img src="https://avatars.githubusercontent.com/u/3092175?v=4&size=100" width="100px" height="100px" alt="Raymond"/><br /><sub><b>Raymond</b></sub></a><br /><a href="https://github.com/zFitness/nx2Arm/commits?author=mijuu" title="Code">💻</a> <a href="https://github.com/zFitness/nx2Arm/commits?author=mijuu" title="Tests">⚠️</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/MWadstein"><img src="https://avatars.githubusercontent.com/u/5479920?v=4&size=100" width="100px" height="100px" alt="Mathew Wadstein"/><br /><sub><b>Mathew Wadstein</b></sub></a><br /><a href="https://github.com/zFitness/nx2Arm/commits?author=MWadstein" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/Lalop0000"><img src="https://avatars.githubusercontent.com/u/107295444?v=4&size=100" width="100px" height="100px" alt="Lalop0000"/><br /><sub><b>Lalop0000</b></sub></a><br /><a href="https://github.com/zFitness/nx2Arm/commits?author=Lalop0000" title="Code">💻</a> <a href="https://github.com/zFitness/nx2Arm/commits?author=Lalop0000" title="Tests">⚠️</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/sweard"><img src="https://avatars.githubusercontent.com/u/17636029?v=4&size=100" width="100px" height="100px" alt="sweard"/><br /><sub><b>sweard</b></sub></a><br /><a href="https://github.com/zFitness/nx2Arm/commits?author=sweard" title="Code">💻</a> <a href="https://github.com/zFitness/nx2Arm/commits?author=sweard" title="Tests">⚠️</a></td>
     </tr>
   </tbody>
 </table>

@@ -45,6 +45,15 @@ count (eight if unavailable). Serial rewriting reduces concurrent work but does
 not cap a single module's memory use. Changing `--jobs` preserves reusable
 rewrite outputs, so a completed rewrite need not run again for a different limit.
 
+An indirect tail call may load its target with `ldp x18, xN, [xM]`, restore a
+fixed-size frame, and branch before later error blocks. When every other
+`br x18` form fails, the rewriter tries nxnative's padded-thunk and framed
+tail-call proofs before stopping at `jump table <addr>`, so a module that already
+rewrites keeps its output. It still refuses an unproven `br x18`. Synthetic
+coverage is in `tests/test_x18_tail_calls.py` and
+`tests/test_x18_tail_call_forms.py`. A fresh port is still needed to confirm a
+failing game's whole module.
+
 The data pack (`NeoTheWorldEndsWithYou-data/`) appears in the game folder (`-o` picks another); the phone app runs the game from it. `python -m porter install <App>-data` installs a port made earlier; with `--romfs-at <folder on the device>` the app reads the game's RomFS from a folder already there (an emulator's dump of the same version) instead of a copy in its files folder ([ARCHITECTURE.md](ARCHITECTURE.md#the-port)). The first port takes a while (extraction, rewriting the game's code, translating its shaders); later ones reuse what has not changed. `python -m porter -h` lists the commands.
 
 Set **Game language** to **Follow Android system language** in the GUI, or pass `--language system`.
@@ -83,6 +92,26 @@ python -m porter host --package org.nx2a.supermario3dworld
 ```
 
 It refuses when the game's code on the device was rewritten with other rewriter sources than this checkout's; then port the game again from its files. It also refuses a host built from another profile header than this checkout's (another layout, `--alias-headroom` or a derived profile); a header that differs only by defines added later that are off (`ADDED_DEFINES` in `porter/host.py`) is accepted. The data pack is not changed. How it works: [ARCHITECTURE.md](ARCHITECTURE.md#the-port).
+
+### Reporting subgroup fallback rendering problems
+
+A `subgroups of one invocation` shader log entry means the device lacks subgroup
+operations required by that shader stage. Its `original` field lists static
+SPIR-V instruction counts (`op<number>=<count>`) and subgroup BuiltIn decoration
+counts (`bi<number>=<count>`) before the fallback. These are not execution counts.
+For example, `op339` is Ballot, `op345` is Shuffle, `op346` is ShuffleXor,
+`op347`/`op348` are ShuffleUp/ShuffleDown, and `op365`/`op366` are
+QuadBroadcast/QuadSwap. `bi41` is SubgroupLocalInvocationId. A trailing `...`
+means the list was truncated. The report contains no shader operands or binaries.
+
+Include the checkout commit (`git rev-parse HEAD`), game version, device and
+driver version, a screenshot of the affected scene, and the complete startup and
+gameplay log. Keep the game version, scene and settings fixed when comparing
+drivers. The presence of a fallback entry alone does not establish the cause of
+corruption: single-invocation behavior can preserve scalarization patterns, but
+does not reproduce algorithms that require values from neighboring lanes.
+Disabling it can submit unsupported operations to the driver and is not a
+recommended correctness comparison.
 
 ## Layout
 
@@ -347,6 +376,11 @@ The `sync-scan`, `sync-protect`, `sync-upload` and `sync-baseline` phases report
 `baseline-reason` reports per-sync and cumulative full-snapshot counts/MiB by mutually exclusive reason: `resync` (not synchronized yet, including newly registered tracking; takes priority over missing tracking), `untracked` (already synchronized but no tracking span), `incomplete-uncached` (tracked incremental sync with no completion merge since the last one, NVN CPU_UNCACHED flag) and `incomplete-other`. NVN CPU_UNCACHED is distinct from Vulkan HOST_CACHED. Incremental baseline block copies are excluded. The first three syncs and then at most once per second per thread report all categories. No memory contents are logged.
 
 Eligible transfer-only completion also reuses NVN CPU_UNCACHED baselines. Native cases cover coherent and simulated non-coherent memory, empty/disjoint writes, independent CPU changes, incremental and clean snapshot volume, and fallback-to-eligible transitions. The old exclusion fails these tests. This does not change CPU_UNCACHED merge coverage for uncertain submissions; their baselines are reused too (no full snapshot of the pool at the next sync).
+
+`test_observation_cut_calls` exercises the production cut checks and observation-gate
+emission on synthetic instructions. It covers a removed call, original-byte mismatches,
+non-call NOPs, non-NOP replacements and overlapping rewrite sites. These checks do
+not require game files and do not establish real-game rewrite or Android compatibility.
 
 ## Pull requests
 

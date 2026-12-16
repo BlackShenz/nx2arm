@@ -3,6 +3,7 @@ package com.nx.android.data
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -129,6 +130,174 @@ class ConfigsTest {
         assertEquals(listOf("改了移植器", "纯引擎"), found.map { it.title })
         assertTrue(found[0].porter)
         assertFalse(found[1].porter)
+    }
+
+    // ---- 全局配置（configs/edge）----
+
+    /** 现做一个全局配置文件夹（死绑 "edge" 这个名字，没有 <tid>-- 前缀） */
+    private fun anEdgeConfig(files: Map<String, String>, base: String = ""): File {
+        val folder = File(configsDir(), "edge")
+        val entries = JSONObject()
+        for ((rel, body) in files) {
+            val f = File(folder, rel)
+            f.parentFile?.mkdirs()
+            f.writeText(body)
+            entries.put(rel, sha256(body))
+        }
+        val man = JSONObject()
+            .put("schema", "nx2a.config.v2")
+            .put("title", "全局修复")
+            .put("description", "all games")
+            .put("files", entries)
+            .put("base_refs", JSONObject())
+        if (base.isNotEmpty()) man.put("base_code_version", base)
+        File(folder, "manifest.json").writeText(man.toString())
+        return folder
+    }
+
+    @Test
+    fun `edgeConfig reads the edge folder's manifest`() {
+        anEdgeConfig(mapOf("overlay/porter/pipeline.py" to "# patched\n"), base = "0.4.1@99c66f25")
+
+        val entry = Configs.edgeConfig(configsDir())!!
+        assertEquals("edge", entry.name)
+        assertEquals("全局修复", entry.title)
+        assertEquals("all games", entry.description)
+        assertEquals("0.4.1@99c66f25", entry.base)
+        assertTrue(entry.porter)
+        assertTrue(entry.digest.isNotEmpty())
+    }
+
+    @Test
+    fun `edgeConfig stays out of the per-game and the manage-page listings`() {
+        anEdgeConfig(mapOf("profile/game.tsv" to "g\n"))
+        aConfig("20261201-153000", "本游戏的", mapOf("profile/$tid/game.tsv" to "a\n"))
+
+        assertEquals(listOf("本游戏的"), Configs.list(configsDir(), tid).map { it.title })
+        assertEquals(listOf("本游戏的"), Configs.listAll(configsDir()).map { it.title })
+    }
+
+    @Test
+    fun `edgeConfig is null without the folder or with a broken manifest`() {
+        val configs = configsDir()
+        assertNull(Configs.edgeConfig(configs))
+        File(configs, "edge").mkdirs()   // 文件夹在、清单不在
+        assertNull(Configs.edgeConfig(configs))
+        File(configs, "edge/manifest.json")
+            .writeText(JSONObject().put("schema", "nx2a.other.v9").toString())
+        assertNull(Configs.edgeConfig(configs))   // schema 不认识
+    }
+
+    // ---- seed（assets → configs/edge）：首启、升级覆盖、缺失重 seed ----
+
+    /** 一份 assets 侧的 edge 配置：路径 → 内容（含清单） */
+    private fun edgeAssets(files: Map<String, String>): Pair<List<String>, (String) -> ByteArray?> {
+        val entries = JSONObject()
+        for ((rel, body) in files) if (rel != "manifest.json") entries.put(rel, sha256(body))
+        val man = JSONObject()
+            .put("schema", "nx2a.config.v2").put("title", "edge")
+            .put("files", entries).put("base_refs", JSONObject())
+        val all = files + ("manifest.json" to man.toString())
+        return all.keys.toList() to { rel -> all[rel]?.toByteArray() }
+    }
+
+    @Test
+    fun `seedEdge copies the shipped config when the device has none`() {
+        val (names, read) = edgeAssets(mapOf(
+            "overlay/nxnative/dm/android/gfx.c" to "int gfx; // edge\n",
+            "overlay/porter/pipeline.py" to "# edge\n"))
+
+        val outcome = Configs.seedEdge(configsDir(), names, read)
+
+        val entry = Configs.edgeConfig(configsDir())!!
+        assertEquals("edge", entry.title)
+        assertTrue(entry.porter)
+        val copied = File(configsDir(), "edge/overlay/nxnative/dm/android/gfx.c")
+        assertEquals("int gfx; // edge\n", copied.readText())
+        // 落盘的指纹随结果带出（调用方记进 prefs 的 edge_seeded）
+        assertEquals(Configs.SeedOutcome.Seeded(entry.digest), outcome)
+    }
+
+    @Test
+    fun `seedEdge keeps the same version untouched`() {
+        val (names, read) = edgeAssets(mapOf("overlay/nxnative/dm/android/gfx.c" to "int gfx; // edge\n"))
+        val first = Configs.seedEdge(configsDir(), names, read) as Configs.SeedOutcome.Seeded
+
+        // 同版再 seed：不动（一次清单读的廉价路径），prefs 记的与清单的指纹一致
+        assertEquals(Configs.SeedOutcome.Kept, Configs.seedEdge(configsDir(), names, read))
+        assertEquals(first.digest, Configs.edgeConfig(configsDir())!!.digest)
+    }
+
+    @Test
+    fun `seedEdge overwrites a local config whose digest differs`() {
+        anEdgeConfig(mapOf(
+            "overlay/nxnative/dm/android/gfx.c" to "int gfx; // 旧版\n",
+            "overlay/old.c" to "int old;\n"))
+        val (names, read) = edgeAssets(mapOf("overlay/nxnative/dm/android/gfx.c" to "int gfx; // shipped\n"))
+
+        // 升级覆盖：edge 是发版物，指纹不同就整份换掉，无需询问
+        val outcome = Configs.seedEdge(configsDir(), names, read)
+        assertTrue(outcome is Configs.SeedOutcome.Seeded)
+        assertEquals("int gfx; // shipped\n",
+            File(configsDir(), "edge/overlay/nxnative/dm/android/gfx.c").readText())
+        // 旧目录整份清掉再落盘，旧版独有的文件不留
+        assertFalse(File(configsDir(), "edge/overlay/old.c").exists())
+        assertEquals(Configs.edgeConfig(configsDir())!!.digest, (outcome as Configs.SeedOutcome.Seeded).digest)
+    }
+
+    @Test
+    fun `seedEdge seeds again after the folder is gone`() {
+        val configs = configsDir()
+        val (names, read) = edgeAssets(mapOf("overlay/nxnative/dm/android/gfx.c" to "int gfx; // edge\n"))
+        Configs.seedEdge(configs, names, read)
+        Configs.delete(File(configs, "edge"))
+
+        // edge 不可删除；文件夹没了（如清数据）就当缺失重新 seed
+        val outcome = Configs.seedEdge(configs, names, read)
+        assertTrue(outcome is Configs.SeedOutcome.Seeded)
+        assertEquals("int gfx; // edge\n", File(configs, "edge/overlay/nxnative/dm/android/gfx.c").readText())
+    }
+
+    @Test
+    fun `seedEdge treats a broken local manifest as absent and seeds over it`() {
+        val configs = configsDir()
+        File(configs, "edge/overlay").mkdirs()
+        File(configs, "edge/manifest.json").writeText("{ not json")
+        File(configs, "edge/overlay/leftover.c").writeText("int leftover;\n")
+        val (names, read) = edgeAssets(mapOf("overlay/nxnative/dm/android/gfx.c" to "int gfx; // edge\n"))
+
+        assertTrue(Configs.seedEdge(configs, names, read) is Configs.SeedOutcome.Seeded)
+        // 半成品被清掉，新的一份读得出来
+        assertFalse(File(configs, "edge/overlay/leftover.c").exists())
+        assertEquals("edge", Configs.edgeConfig(configs)?.title)
+    }
+
+    @Test
+    fun `seedEdge refuses a broken shipped manifest and writes nothing`() {
+        val configs = configsDir()
+        // assets 侧清单坏了：不把坏配置拷出去
+        assertEquals(Configs.SeedOutcome.None,
+            Configs.seedEdge(configs, listOf("manifest.json"), read = { "{ broken".toByteArray() }))
+        // schema 不认识：同上
+        val badSchema = JSONObject().put("schema", "nx2a.other.v9").toString()
+        assertEquals(Configs.SeedOutcome.None,
+            Configs.seedEdge(configs, listOf("manifest.json"), read = { badSchema.toByteArray() }))
+        // assets 里根本没有 edge 配置（没有清单）：安静过去
+        assertEquals(Configs.SeedOutcome.None, Configs.seedEdge(configs, emptyList(), read = { null }))
+        assertFalse(File(configs, "edge").exists())
+    }
+
+    @Test
+    fun `seedEdge never writes outside the edge folder`() {
+        val (names, read) = edgeAssets(mapOf(
+            "overlay/nxnative/ok.c" to "int ok;\n",
+            "../escape.c" to "int evil;\n",
+            "/abs.c" to "int evil;\n"))
+
+        assertTrue(Configs.seedEdge(configsDir(), names, read) is Configs.SeedOutcome.Seeded)
+        assertFalse(File(configsDir(), "escape.c").exists())
+        assertFalse(File(configsDir().parentFile, "escape.c").exists())
+        assertTrue(File(configsDir(), "edge/overlay/nxnative/ok.c").isFile)
     }
 
     // ---- 包记录 ----

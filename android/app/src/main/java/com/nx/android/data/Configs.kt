@@ -17,8 +17,14 @@ object Configs {
     /** 配置档案的发布站（游戏列表、单配置下载）；构建页与管理页都链到它 */
     const val PACKAGES_URL = "https://zfitness.github.io/nx2a-config-packages/"
 
+    /** 发布站给 SPA 与社区页共用的索引（一个 title ID 一条，含下载直连） */
+    const val PACKAGES_INDEX_URL = "${PACKAGES_URL}games.json"
+
     /** 配置仓库（玩家提交自己修好的构建包的地方） */
     const val PACKAGES_REPO_URL = "https://github.com/zFitness/nx2a-config-packages"
+
+    /** 全局配置的文件夹名：configs/ 下死绑这一个名字，所有游戏共用；它没有 <tid>-- 前缀 */
+    const val EDGE = "edge"
 
     /** 一个构建配置：文件夹名是身份，标题与描述是给人看的 */
     data class Entry(
@@ -54,6 +60,55 @@ object Configs {
             .mapNotNull { entry(it) }
             .sortedWith(compareBy<Entry> { it.gameName.ifEmpty { it.game } }.thenByDescending { it.name })
 
+    /**
+     * 全局配置（configs/edge）：存在且清单合法时返回它的条目，否则 null（没有文件夹、清单坏了、
+     * schema 不认识都算没有）。它不进 list/listAll 的任何一组，选择弹窗与管理页单独把它列出来；
+     * 条目名字段是清单自己的（game/gameName 多半为空），「全局」徽标由界面层给。
+     */
+    fun edgeConfig(configsDir: File): Entry? = entry(File(configsDir, EDGE))
+
+    /** seedEdge 的结果：调用方据其记账或忽略（不可删除的 edge 不需要 prefs 记账） */
+    sealed interface SeedOutcome {
+        /** 什么都没写：包里没有 edge 配置、包内清单坏了（不把坏配置拷出去）、或落盘失败 */
+        data object None : SeedOutcome
+
+        /** 设备上已是这一版：没动（一次清单读的廉价路径） */
+        data object Kept : SeedOutcome
+
+        /** 新的一份已落盘（首 seed 或覆盖旧版）：digest 是落盘清单的指纹 */
+        data class Seeded(val digest: String) : SeedOutcome
+    }
+
+    /**
+     * 首启/升级 seed：APK 自带的 edge 配置（assets 里的 configs/edge）落到设备。edge 是发版物，归发版管、
+     * 不可删除：包内清单的指纹（[Entry.digest]，逐文件摘要）与设备上那份不同就整份覆盖，升级无需询问；
+     * 相同则不动。设备上的清单坏了视作没有（半成品清掉重 seed）；包内清单读不出来时不 seed（不把坏配置
+     * 拷出去）。静默、幂等。
+     *
+     * @param assetFiles assets configs/edge 下的全部文件（相对路径，含 manifest.json）
+     * @param read 按相对路径读资产内容；读不到返回 null
+     */
+    fun seedEdge(configsDir: File, assetFiles: List<String>, read: (String) -> ByteArray?): SeedOutcome {
+        val manifest = assetFiles.firstOrNull { it == MANIFEST }?.let(read) ?: return SeedOutcome.None
+        val man = runCatching { JSONObject(String(manifest, Charsets.UTF_8)) }.getOrNull() ?: return SeedOutcome.None
+        if (man.optString("schema") !in SCHEMAS) return SeedOutcome.None
+        val shipped = digestOf(man)
+        // 同版跳过：设备上有效配置就是这一版
+        if (edgeConfig(configsDir)?.digest == shipped) return SeedOutcome.Kept
+        val target = File(configsDir, EDGE)
+        // 走到这说明要落新的一份：旧版本、坏清单留下的半成品都整份清掉再拷
+        if (target.exists() && !target.deleteRecursively()) return SeedOutcome.None
+        for (rel in assetFiles) {
+            if (rel.isEmpty() || rel.startsWith('/') || rel.split('/').any { it == ".." }) continue
+            val bytes = read(rel) ?: continue
+            val f = File(target, rel)
+            f.parentFile?.mkdirs()
+            f.writeBytes(bytes)
+        }
+        if (edgeConfig(configsDir) == null) return SeedOutcome.None
+        return SeedOutcome.Seeded(shipped)
+    }
+
     private fun entry(folder: File): Entry? {
         val man = readManifest(folder) ?: return null
         val files = man.optJSONObject("files")
@@ -79,6 +134,31 @@ object Configs {
             title = built.optString("title", ""),
         )
     }.getOrDefault(BuiltFrom("", "", ""))
+
+    /**
+     * 构建核心选择面的三组数据：本游戏配置、全局 edge（不存在或清单坏了为 null）、漂移集合
+     * （本游戏配置与 edge 都查）。重建运行库的弹窗与构建页的构建包卡共用这一组装。
+     */
+    data class CoreChoices(
+        val configs: List<Entry>,
+        val edge: Entry?,
+        val drifted: Set<String>,
+    )
+
+    /** 三组数据的组装（纯文件读取，调用方放 IO 线程）；titleId 为空时 configs 为空、edge 照读 */
+    fun coreChoices(configsDir: File, toolDir: File, titleId: String): CoreChoices {
+        val configs = list(configsDir, titleId)
+        val edge = edgeConfig(configsDir)
+        val drifted = (configs + listOfNotNull(edge))
+            .filter { drift(File(configsDir, it.name), toolDir).isNotEmpty() }
+            .mapTo(HashSet()) { it.name }
+        return CoreChoices(configs, edge, drifted)
+    }
+
+    /** 选中的构建核心还在不在：main（""）总在，edge 与本游戏配置按列表（弹窗与回落判定同一口径） */
+    fun coreKnown(name: String, configs: List<Entry>, edge: Entry?): Boolean =
+        name.isEmpty() || name == edge?.name || configs.any { it.name == name }
+
 
     /**
      * 漂移：配置 overlay 覆盖的共享文件，自它记录 exact 基线以来被 APK 更新动过——这份配置可能不再适合新代码。

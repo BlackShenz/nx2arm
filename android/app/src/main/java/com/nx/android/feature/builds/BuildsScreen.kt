@@ -26,12 +26,11 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,7 +52,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -323,6 +321,9 @@ private fun TargetCard(lib: LibraryState, port: BuildsUiState, viewModel: Builds
     var cfg by remember(f.absolutePath, viewModel.preparedConfig) {
         mutableStateOf(viewModel.preparedConfig ?: lib.configOf(f))
     }
+    // 切换构建包后重跑轻量 inspect：所选配置自带 profile/<tid>/ 时生效树里就有了这局的档案，
+    // 「尚未适配」的判定要按新树重算（首轮与同一核心由 VM 的门去重，不循环）
+    LaunchedEffect(cfg.buildCore) { viewModel.reinspectForConfig(f, cfg.buildCore) }
     // 配置默认展开：选中游戏后玩家一眼看到当前选项
     var configOpen by remember(f.absolutePath) { mutableStateOf(true) }
     val storageOk = actions.storageOk()
@@ -358,12 +359,15 @@ private fun TargetCard(lib: LibraryState, port: BuildsUiState, viewModel: Builds
             if (viewModel.preparedConfigWasMissing) Hint(stringResource(R.string.builds_config_missing_saved))
         }
 
-        // 构建包是一级选择（默认内置 main）：选中的配置被删了（下拉里有、列表里没有）就回落 main
-        if (cfg.buildCore.isNotEmpty() && viewModel.buildCores.none { it.name == cfg.buildCore }) {
+        // 构建包是一级选择（默认内置 main）：选中的配置被删了（选择器里有、列表里没有，edge 也算）就回落 main
+        if (cfg.buildCore.isNotEmpty() &&
+            !Configs.coreKnown(cfg.buildCore, viewModel.buildCores, viewModel.buildCoreEdge)) {
             cfg = cfg.copy(buildCore = ""); lib.setConfig(f, cfg)
         }
         BuildCoreCard(
             cores = viewModel.buildCores,
+            edge = viewModel.buildCoreEdge,
+            drifted = viewModel.coreDrift,
             current = cfg.buildCore,
             drift = cfg.buildCore in viewModel.coreDrift,
             importing = viewModel.importingCore,
@@ -835,12 +839,15 @@ private fun History(port: BuildsUiState, viewModel: BuildsViewModel) {
 }
 
 /**
- * 构建包卡（构建页最顶部）：用哪份代码构建这局——内置 main 或这局的某份配置。
- * 下拉选、浏览全部（发布站）、导入配置档案包，都在这张卡上；管理（删除）在 设置 → 构建包。
+ * 构建包卡（构建页最顶部）：用哪份代码构建这局——内置 main、全局 edge 或这局的某份配置。
+ * 选择行点开三组弹框（与重建运行库同一个 CoreChoiceDialog），导入配置档案包在这张卡上；
+ * 管理（删除）在 设置 → 构建包，浏览与下载在社区页。
  */
 @Composable
 private fun BuildCoreCard(
     cores: List<Configs.Entry>,
+    edge: Configs.Entry?,
+    drifted: Set<String>,
     current: String,
     drift: Boolean,
     importing: Boolean,
@@ -848,10 +855,9 @@ private fun BuildCoreCard(
     onImport: (Uri) -> Unit,
     onManage: () -> Unit,
 ) {
-    val context = LocalContext.current
-    var open by remember { mutableStateOf(false) }
+    var chooserOpen by remember { mutableStateOf(false) }
     val mainLabel = stringResource(R.string.build_core_main)
-    val shown = cores.firstOrNull { it.name == current }?.title ?: mainLabel
+    val selected = cores.firstOrNull { it.name == current }
     val pickConfig = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onImport(uri)
     }
@@ -860,31 +866,33 @@ private fun BuildCoreCard(
             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box {
-                QuietButton(shown, onClick = { open = !open },
-                    modifier = Modifier.width(200.dp),
-                    trailing = { Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(18.dp)) })
-                DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.width(200.dp)) {
-                    DropdownMenuItem(
-                        text = { Text(mainLabel, fontWeight = if (current.isEmpty()) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        onClick = { open = false; onSelect("") },
+            // 选择行占满卡片可用宽：当前选中项的标题与描述副行都读得完，点开三组弹框
+            OutlinedButton(
+                onClick = { chooserOpen = true },
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.weight(1f),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        selected?.title ?: edge?.takeIf { it.name == current }?.title ?: mainLabel,
+                        fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
-                    for (c in cores) {
-                        DropdownMenuItem(
-                            text = { Text(c.title, fontWeight = if (c.name == current) FontWeight.Bold else FontWeight.Normal,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            onClick = { open = false; onSelect(c.name) },
+                    // 描述为空时退到文件夹名（时间戳标签也认得出是哪份）；main 没有副行；
+                    // edge 用静态文案（旧 seed 的 manifest 里还是上一版描述）
+                    val edgeDesc = stringResource(R.string.build_core_edge_desc)
+                    val sub = if (current == "edge") edgeDesc else
+                        (selected ?: edge?.takeIf { it.name == current })
+                            ?.let { it.description.ifEmpty { it.name } }
+                    if (!sub.isNullOrEmpty()) {
+                        Text(
+                            sub,
+                            fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
+                Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(18.dp))
             }
-            TextButton(onClick = {
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Configs.PACKAGES_URL))) }
-            }) {
-                Text(stringResource(R.string.build_core_browse_all), fontSize = 12.sp)
-            }
-            Spacer(Modifier.weight(1f))
             TextButton(
                 enabled = !importing,
                 onClick = { pickConfig.launch(arrayOf("application/zip", "application/octet-stream")) },
@@ -895,6 +903,17 @@ private fun BuildCoreCard(
                     Text(stringResource(R.string.build_core_import), fontSize = 12.sp)
                 }
             }
+        }
+        // 三组选择弹框：main / 全局 edge / 本游戏配置（与重建运行库同一个）
+        if (chooserOpen) {
+            CoreChoiceDialog(
+                configs = cores,
+                edge = edge,
+                drifted = drifted,
+                initial = current,
+                onConfirm = { chooserOpen = false; onSelect(it) },
+                onDismiss = { chooserOpen = false },
+            )
         }
         // 什么时候需要这张卡：内置构建包不行时，去网上找别人修复好的
         Spacer(Modifier.height(4.dp))

@@ -44,16 +44,23 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.nx.android.R
 import com.nx.android.data.AppVersion
 import com.nx.android.data.Configs
+import com.nx.android.feature.community.CommunityTutorialDialog
+import com.nx.android.feature.community.TutorialAnchor
 
 /**
- * 设置 → 构建核心：全部游戏的构建配置都在这页管——导入配置档案包、删除、去发布站看看。
- * 重建运行库的弹窗只是选择器；增删只在这里。
+ * 设置 → 构建核心：全局配置（configs/edge，存在时置顶）与全部游戏的构建配置都在这页管——
+ * 导入配置档案包、删除、去社区页看看。重建运行库的弹窗只是选择器；增删只在这里。
  */
 @Composable
-fun BuildCoresSection(viewModel: BuildCoresViewModel = hiltViewModel()) {
+fun BuildCoresSection(
+    viewModel: BuildCoresViewModel = hiltViewModel(),
+    onOpenCommunity: () -> Unit = {},
+) {
     val context = LocalContext.current
     val appVersion = remember { AppVersion.of(context) }
     var deleteCandidate by remember { mutableStateOf<Configs.Entry?>(null) }
+    // 使用教程的全屏弹框（安静的入口在这页头部）
+    var tutorial by remember { mutableStateOf<TutorialAnchor?>(null) }
     val sameWord = stringResource(R.string.build_core_import_same)
     val pickConfig = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -92,11 +99,8 @@ fun BuildCoresSection(viewModel: BuildCoresViewModel = hiltViewModel()) {
                 Text(stringResource(R.string.build_core_import))
             }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = {
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Configs.PACKAGES_URL)))
-                }
-            }) {
+            // 「浏览全部」进社区页（应用内浏览与下载），不再跳浏览器
+            TextButton(onClick = onOpenCommunity) {
                 Text(stringResource(R.string.build_core_browse_all))
                 Spacer(Modifier.width(4.dp))
                 Icon(Icons.Filled.OpenInNew, null, Modifier.size(14.dp))
@@ -122,9 +126,35 @@ fun BuildCoresSection(viewModel: BuildCoresViewModel = hiltViewModel()) {
                 }
                 .padding(vertical = 2.dp),
         )
+        // 使用教程：全屏弹框（如何使用 / 导入 / 导出 / 上传）
+        Text(
+            stringResource(R.string.community_tutorial),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 11.sp,
+            modifier = Modifier
+                .clickable { tutorial = TutorialAnchor.SETTINGS }
+                .padding(vertical = 2.dp),
+        )
         HorizontalDivider(Modifier.fillMaxWidth())
 
-        if (viewModel.rows.isEmpty()) {
+        // 全局一节置顶：configs/edge 存在才显示；edge 是发版物，不可删除（随应用更新），也不从这页导出
+        viewModel.edge?.let { row ->
+            Text(
+                stringResource(R.string.build_core_global),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            ConfigRow(
+                row = row,
+                appVersion = appVersion,
+                onExport = null,   // 全局配置不从这页导出（导出入口留给各游戏的配置）
+                onDelete = null,   // 不可删除：它归发版管，升级时自动换新
+            )
+        }
+
+        if (viewModel.rows.isEmpty() && viewModel.edge == null) {
             Text(
                 stringResource(R.string.build_core_manage_empty),
                 style = MaterialTheme.typography.bodySmall,
@@ -145,33 +175,10 @@ fun BuildCoresSection(viewModel: BuildCoresViewModel = hiltViewModel()) {
                     modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                 )
             }
-            // 一条配置：标题 / 描述（两行）/ 徽标行 / 导出与删除
-            Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(e.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (e.description.isNotEmpty()) {
-                        Text(e.description, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 2.dp))
-                    }
-                    val badge = when {
-                        row.drifted -> stringResource(R.string.build_core_drift)
-                        e.porter -> stringResource(R.string.build_core_porter)
-                        e.base.isNotEmpty() && !Configs.fitsApp(e.base, appVersion) ->
-                            stringResource(R.string.build_core_base_version, e.base)
-                        else -> ""
-                    }
-                    if (badge.isNotEmpty()) {
-                        Text(badge, style = MaterialTheme.typography.bodySmall,
-                            color = if (row.drifted) MaterialTheme.colorScheme.error
-                                    else MaterialTheme.colorScheme.tertiary,
-                            fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 2.dp))
-                    }
-                }
-                IconButton(onClick = {
+            ConfigRow(
+                row = row,
+                appVersion = appVersion,
+                onExport = {
                     viewModel.export(context, e) { result ->
                         result
                             .onSuccess {
@@ -185,15 +192,9 @@ fun BuildCoresSection(viewModel: BuildCoresViewModel = hiltViewModel()) {
                                     Toast.LENGTH_SHORT).show()
                             }
                     }
-                }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.Share, stringResource(R.string.build_core_export),
-                        Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                IconButton(onClick = { deleteCandidate = e }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.Delete, stringResource(R.string.common_delete),
-                        Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+                },
+                onDelete = { deleteCandidate = e },
+            )
         }
     }
 
@@ -228,5 +229,58 @@ fun BuildCoresSection(viewModel: BuildCoresViewModel = hiltViewModel()) {
                 TextButton(onClick = { deleteCandidate = null }) { Text(stringResource(R.string.common_cancel)) }
             },
         )
+    }
+    // 使用教程：全屏弹框，盖住设置页
+    tutorial?.let { anchor ->
+        CommunityTutorialDialog(anchor = anchor, onClose = { tutorial = null })
+    }
+}
+
+/** 一条配置：标题 / 描述（两行）/ 徽标行 / 导出（全局配置没有）与删除 */
+@Composable
+private fun ConfigRow(
+    row: BuildCoresViewModel.Row,
+    appVersion: String,
+    onExport: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
+) {
+    val e = row.entry
+    Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(e.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (e.description.isNotEmpty()) {
+                Text(e.description, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp))
+            }
+            val badge = when {
+                row.drifted -> stringResource(R.string.build_core_drift)
+                e.porter -> stringResource(R.string.build_core_porter)
+                e.base.isNotEmpty() && !Configs.fitsApp(e.base, appVersion) ->
+                    stringResource(R.string.build_core_base_version, e.base)
+                else -> ""
+            }
+            if (badge.isNotEmpty()) {
+                Text(badge, style = MaterialTheme.typography.bodySmall,
+                    color = if (row.drifted) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.tertiary,
+                    fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp))
+            }
+        }
+        if (onExport != null) {
+            IconButton(onClick = onExport, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.Share, stringResource(R.string.build_core_export),
+                    Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (onDelete != null) {
+            IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.Delete, stringResource(R.string.common_delete),
+                    Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }
