@@ -13,7 +13,7 @@ with — the game is not missing on Android.
 
 These have an official Android release too, and are ported here anyway: Unpacking.
 
-**118 / 219 ported**
+**119 / 220 ported**
 
 This file is generated: `python3 docs/gen_tables.py` reads the profiles and writes it. The facts
 in a row are the profile's own — the name and the version from `game.tsv`, the status, the note
@@ -49,6 +49,7 @@ the author of the commit that introduced them.
 - [x] Blasphemous 2 · `010040801A4C8000` · playable · update 1.0.8 · 60 fps · ported by @shirai91
 - [x] BlazBlue Centralfiction Special Edition · `0100EE800C93E000` · playable · v65536 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
 - [ ] Brain Memory Training Academy · `0100F5D01DA3A000` · 1.0.0
+- [x] Brotato · `01002EF01A316000` · playable · 1.1.15.4 Xiaomi 23117RK66C (Android 16) · ported by @zFitness
 - [ ] Burnout Paradise Remastered · `0100DBF01000A000` · 1.0.0
 - [x] Captain Toad: Treasure Tracker · `01009BF0072D4000` · playable · update 1.4.2 · 60 fps · ported by @shirai91
 - [x] Cardfight!! Vanguard Dear Days 2 · `0100B6F01DAF6000` · playable · update 1.7.2 · 30 fps, 60 with the 60 fps box · tested on the AYN Odin 2 with a Turnip driver · ported by @rospec14

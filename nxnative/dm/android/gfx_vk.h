@@ -166,7 +166,8 @@ struct vkimg {
 vkimg_t *vk_img_twin(const vkimg_t *im);                         // a new image made as im was (format list, usage, size), not filled; NULL on failure
 vkimg_t *vk_tex(const tex_t *t);                                 // the image of a texture object (created, uploaded or refreshed as needed)
 void vk_lrz_forget(vkimg_t *im);                                 // an image is being dropped: the pass code forgets it (gfx_vk_exec.c)
-int vk_window_bottom_up(void);                                   // the game draws in lower-left origin mode: its window image is stored bottom-up (gfx_vk_exec.c)
+int vk_window_bottom_up(void);                                   // the presented window was initialized under the lower-left origin: its image is stored bottom-up, the present flips it (gfx_vk_exec.c)
+int vk_present_origin_ll(void);                                  // the presented window's origin (hle_nvn.c nvnWindowInitialize; the device origin until the first present)
 VkImageView vk_tex_view(const tex_t *t, const view_t *v, int dim, int arrayed, int as_attachment, vkimg_t **img_out);   // a view for sampling / storage / rendering
 VkImageView vk_tex_view_as(const tex_t *t, const view_t *v, int dim, int arrayed, int as_attachment, vkimg_t **img_out, VkFormat want);   // the same, in the format want (a storage view of the shader's integer class; 0: the texture's own)
 VkImageView vk_img_view(vkimg_t *im, VkFormat fmt, uint32_t lv, uint32_t ly, int attach);   // one level and layer of a colour image in fmt, no swizzle (a host draw's source or target); NULL if the image cannot
