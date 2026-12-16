@@ -42,12 +42,21 @@ class PrefsStore @Inject constructor(@ApplicationContext ctx: Context) {
         // the imported packs: the folder's path → the game it holds (the path is its identity)
         const val LIB_IMPORTED = "lib.imported"
         const val LIB_MEMORIES_MIGRATED = "lib.memories.migrated"
+        // title ID → how many times the game was exported as an APK (the versionCode offset: a later export
+        // installs over an earlier one)
+        const val LIB_EXPORTS = "lib.exports"
+
+        /** 导出 APK 走的通道："adb"（无线调试 wire）或 "shizuku" */
+        const val LIB_EXPORT_CHANNEL = "lib.export.channel"
         // the guided setup
         const val OB_STEP = "ob.step"
         const val OB_LATER = "ob.later"
         const val OB_COMPLETED = "ob.completed"
         // the open-source notice: the player has seen it (once is enough)
         const val OSS_NOTICE_SHOWN = "oss.notice.shown"
+
+        /** 社区页下载:上次成功使用的线路 id(下次弹框默认选中它) */
+        const val COMMUNITY_ROUTE = "community.route"
         // the port: the interruption marker and the history
         const val PORT_RUNNING = "port.running"
         const val PLAYER_LAST_START = "player.lastStart"
@@ -63,10 +72,10 @@ class PrefsStore @Inject constructor(@ApplicationContext ctx: Context) {
         const val HUD_DEVICE = "hud.device"
         const val HUD_FIELDS = "hud.fields"
         const val HUD_TEMP_F = "hud.temp.f"
-        // the external display: the game goes to a wired display and the phone becomes the gamepad
-        const val EXTERNAL_DISPLAY = "display.external"
         // the file provider: the app's own folders are handed to the file managers (on by default)
         const val FILE_PROVIDER = "file.provider"
+        // the assistant's in-game entry: the slim handle on the game screen's left edge (on by default)
+        const val AGENT_BADGE = "agent.badge"
     }
 
     val prefs: SharedPreferences = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)

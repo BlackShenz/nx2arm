@@ -156,7 +156,8 @@ def _importable(m):
 def keys_check(path):
     """A prod.keys file's own state: the file is there and it holds the keys a dump needs. Only the names are read, never
     the values: a title.keys file renamed as prod.keys passes the file check and then fails every NCA header at the extract
-    (the header key is derived from master_key_00, so a keyset without it opens nothing).
+    (the header key is derived from master_key_00, so a keyset without it opens nothing; a keyset with only derived keys
+    (header_key, key_area_key_application_*, titlekek_*) opens what it holds, so it is not refused either).
     → (ok, detail, fix)"""
     if not path: return False, 'not set', 'dump prod.keys from your own Switch and set its path'
     p = Path(path)
@@ -165,16 +166,14 @@ def keys_check(path):
     try:
         with p.open('r', errors='replace') as f:
             for ln in f:
-                if '=' in ln:
-                    k = ln.split('=', 1)[0].strip()
-                    if k: names.add(k)
+                # LibHac 0.19.0 (the reader of nx_extract) takes '=' or ',' between the name and the value, and reads the names in any case
+                k = re.split('[=,]', ln, maxsplit=1)[0].strip().lower()
+                if k: names.add(k)
     except OSError as e:
         return False, f'{path}: cannot be read ({e})', 'dump prod.keys from your own Switch and set its path'
     masters = sorted(n for n in names if n.startswith('master_key_'))
-    if not masters:
-        return False, f'{path}: no master keys in it (a title.keys file?)', 'dump prod.keys from your own Switch (the title keys are not enough)'
     if 'master_key_00' not in names and 'header_key' not in names:
-        return False, f'{path}: no master_key_00 in it ({len(masters)} master keys)', 'dump prod.keys from your own Switch'
+        return False, f'{path}: no master_key_00 and no header_key in it ({len(masters)} master keys)', 'dump prod.keys from your own Switch'
     return True, f'{path} ({len(names)} keys, {len(masters)} master keys)', ''
 
 
@@ -191,8 +190,10 @@ def checks(cfg=None, keys=None):
     aes = _importable('Crypto.Cipher') or _importable('Cryptodome.Cipher')
     out.append(Check('pycryptodome', aes, 'NSZ / XCZ dumps (porter.dumps)' if aes else 'missing: NSZ / XCZ dumps must be decompressed to NSP / XCI first', required=False, fix='' if aes else 'pip install pycryptodome'))
     out.append(Check('fontTools', _importable('fontTools'), 'the button icons in game text' if _importable('fontTools') else 'missing: button icons in game text draw as "?"', required=False, fix='pip install fonttools'))
+    linux = os.environ.get('NX2A_HOST_OS') == 'linux'   # the launcher's line: the machine's own compiler builds the host (build.py --os linux), no NDK
     ndk, rev = find_ndk(cfg)
-    if not ndk: out.append(Check('Android NDK', False, 'not found', fix=f'Download missing tools, or install NDK {NDK_RELEASE} (developer.android.com/ndk/downloads) and set its folder'))
+    if not ndk: out.append(Check('Android NDK', not linux, 'not found' if not linux else 'not needed: the host builds with the machine\'s own compiler',
+                                 required=not linux, fix='' if linux else f'Download missing tools, or install NDK {NDK_RELEASE} (developer.android.com/ndk/downloads) and set its folder'))
     else: out.append(Check('Android NDK', rev == NDK_REVISION, f'{rev} at {ndk}' + ('' if rev == NDK_REVISION else f': the host is built with {NDK_RELEASE} ({NDK_REVISION}); others are untested'),
                            required=rev.split('.')[0] == NDK_REVISION.split('.')[0], path=str(ndk), fix='' if rev == NDK_REVISION else f'install NDK {NDK_RELEASE}'))
     dn = find_dotnet(cfg)

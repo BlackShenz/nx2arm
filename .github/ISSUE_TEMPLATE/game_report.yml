@@ -4,12 +4,13 @@ title: "[Game]: "
 labels: ["game report"]
 body:
   - type: markdown
-    value: |
-      A game runs for you. This is the report that puts a game on the list and tells the next person
-      whether it is worth their evening.
+    attributes:
+      value: |
+        A game runs for you. This is the report that puts a game on the list and tells the next person
+        whether it is worth their evening.
 
-      **A report is a contribution.** The game's checklist line gets your name on it, and the numbers you
-      give here are what the project measures with.
+        **A report is a contribution.** The game's checklist line gets your name on it, and the numbers you
+        give here are what the project measures with.
 
   - type: input
     id: game
@@ -60,7 +61,7 @@ body:
     id: app-version
     attributes:
       label: App version
-      description: The nx2androidX version you are running (the app's Settings tab, or the release you downloaded).
+      description: The nx2Arm version you are running (the app's Settings tab, or the release you downloaded).
       placeholder: "0.3.0-alpha05"
     validations:
       required: false

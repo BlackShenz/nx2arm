@@ -1,0 +1,114 @@
+# Builds the ARM64 Linux AppImage (packaging/arm-linux/build_appimage_frozen.py): the launcher
+# line's package. It must build on ARM64 Linux (the PyInstaller bootloader, the wheels and the
+# engine ELFs are aarch64; there is no cross build), so it runs on GitHub's ARM64 runner.
+# The build itself runs in an Ubuntu 26.04 container on that runner: the AppImage bundles the
+# build machine's libraries, and the runner's own (Ubuntu 24.04) are too old — its libxkbcommon
+# 1.6.0 segfaults Qt's xcb keyboard handling on gamescope's keymap (a keycode above 255), killing
+# the launcher after its first frame. The price: the package needs glibc >= 2.43 on the machine
+# it runs on (DroidDeck and the tablet are 26.04).
+#
+# A tag's build attaches the AppImage and its manifest to the release the maintainer makes right
+# after pushing the tag (the APK workflow does the same for the APK). The job may fail without
+# blocking that release: the APK is the formal artifact, the AppImage is the second one.
+#
+# The payload (toolchain/, dotnet/, cs-tools/ — the phone payload's own binaries) is assembled
+# from the same public, hash-checked downloads the android-apk chain uses
+# (packaging/arm-linux/stage_payload.py); nothing here needs a secret.
+name: ARM Linux AppImage
+
+on:
+  workflow_dispatch:   # a build of the branch, kept as the run's artifact
+  push:
+    tags: ['v*']      # a tag only: a branch push builds nothing
+
+permissions:
+  contents: write   # the release's assets (the AppImage and its manifest)
+
+env:
+  PYTHON_VERSION: '3.14'   # the line's pinned Python: build_appimage_frozen.py refuses another
+
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04-arm
+    continue-on-error: true   # the APK is the formal artifact: this failure must not block a release
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # the tags: git describe names the package
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'   # cs-tools (nx_extract, dmsh_xlate) are C#
+      - name: mksquashfs
+        run: sudo apt-get update && sudo apt-get install -y squashfs-tools
+      - name: the payload (toolchain, dotnet, cs-tools)
+        run: python packaging/arm-linux/stage_payload.py
+      - name: the venv
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r requirements.txt pyinstaller
+      - name: the tests
+        # A targeted subset: the pieces this build touches. The full suite is `tests.yml`'s
+        # job (every push, this tag's push included). The UI tests are on `tests.yml` too.
+        run: |
+          sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libglib2.0-0 libdbus-1-3   # Qt's system libraries (test_launcher_deps_ui runs offscreen)
+          .venv/bin/python -m unittest tests.test_launcher_packaging tests.test_launcher_launch tests.test_launcher_runner tests.test_launcher_library tests.test_launcher_settings tests.test_launcher_saves tests.test_launcher_hostdeps tests.test_launcher_firmware tests.test_launcher_scale tests.test_launcher_deps_ui
+      - name: the AppImage
+        # In an Ubuntu 26.04 container: the AppImage bundles the build machine's libraries,
+        # and the runner's own (Ubuntu 24.04) are too old — its libxkbcommon 1.6.0 segfaults
+        # in xkb_keymap_unref on gamescope's keymap (a keycode above 255, e.g. DroidDeck's
+        # XWayland), killing the launcher after its first frame. In the 26.04 container the
+        # bundle matches the Droidspaces container's builds (libxkbcommon 1.13.1). The price:
+        # the package needs glibc >= 2.43 on the machine it runs on (DroidDeck and the tablet
+        # are 26.04).
+        run: |
+          docker run --rm --network host -e GITHUB_WORKSPACE -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" \
+            --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor:unconfined \
+            ubuntu:26.04 \
+            bash -euxo pipefail -c '
+              sed -i "s|http://archive.ubuntu.com|http://azure.archive.ubuntu.com|g; s|http://security.ubuntu.com|http://azure.archive.ubuntu.com|g" /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list 2>/dev/null || true
+              apt-get update -qq
+              apt-get install -y -qq git squashfs-tools ca-certificates python3.14 python3.14-venv libpython3.14 binutils file fuse3 \
+                libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libglib2.0-0 libdbus-1-3 \
+                libxcb-xkb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libsm6 libice6
+              git config --global --add safe.directory "$GITHUB_WORKSPACE"
+              python3.14 -m venv /tmp/venv
+              /tmp/venv/bin/pip install -q -r requirements.txt pyinstaller
+              /tmp/venv/bin/python packaging/arm-linux/build_appimage_frozen.py \
+                --with-profiles --payload dist/nx2arm --python /tmp/venv/bin/python
+            '
+      - name: the smoke check
+        # The package runs without FUSE once extracted; --check starts the frozen program, its
+        # bundled Python and the engine, and prints what the machine has (no window). In the
+        # same 26.04 container: the bundle's libraries need glibc >= 2.43, the runner has 2.39.
+        run: |
+          docker run --rm --network host -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" ubuntu:26.04 \
+            bash -euxo pipefail -c '
+              appimage=$(ls dist/*.AppImage | head -1)
+              "$appimage" --appimage-extract >/dev/null
+              ./squashfs-root/AppRun --check
+            '
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nx2arm-appimage
+          path: |
+            dist/*.AppImage
+            dist/*.manifest.json
+          retention-days: 14
+      - if: startsWith(github.ref, 'refs/tags/')
+        name: attach to the release
+        run: |
+          # The release is made right after the tag is pushed, so it may not be there yet: wait
+          # for it, then attach. A release that never shows up leaves the AppImage in the run's
+          # artifact.
+          for i in $(seq 1 36); do
+            if gh release view "${{ github.ref_name }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then break; fi
+            sleep 10
+          done
+          gh release upload "${{ github.ref_name }}" dist/*.AppImage dist/*.manifest.json \
+            --repo "${{ github.repository }}" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

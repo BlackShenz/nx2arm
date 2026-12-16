@@ -56,6 +56,8 @@ class PortService : Service() {
         const val FONT = "font";
         const val FIRMWARE = "firmware";
         const val MT = "mt";
+        const val LOW_MEM = "lowmem"
+        const val BUILD_CORE = "buildcore"
         const val PACK_DIR = "packDir"
         // The Intent's extras: the port's parameters, handed over from the UI to the service
         // Intent 的 extra：移植的参数，从界面交到服务手里
@@ -68,7 +70,9 @@ class PortService : Service() {
             ctx: Context, game: String, keys: String,
             touch: Boolean, fps60: Boolean, exp: Boolean, aliasHeadroom: Int,
             sharedFont: String = "", firmware: String = "", mtReplay: Boolean = false,
-            packDir: String? = null
+            packDir: String? = null,
+            lowMem: Boolean = false,
+            buildCore: String = "",
         ) {
             val i = Intent(ctx, PortService::class.java)
                 .setAction(ACTION_START)
@@ -78,6 +82,8 @@ class PortService : Service() {
             if (sharedFont.isNotBlank()) i.putExtra(FONT, sharedFont)
             if (firmware.isNotBlank()) i.putExtra(FIRMWARE, firmware)
             if (mtReplay) i.putExtra(MT, true)
+            if (lowMem) i.putExtra(LOW_MEM, true)
+            if (buildCore.isNotBlank()) i.putExtra(BUILD_CORE, buildCore)
             if (!packDir.isNullOrBlank()) i.putExtra(PACK_DIR, packDir)
             ContextCompat.startForegroundService(ctx, i)
         }
@@ -135,6 +141,8 @@ class PortService : Service() {
             port.cancel()
             cancelled?.cancel()
             port.history.firstOrNull { it.id == cancelledId }?.let(completionCoordinator::complete)
+            // 通知也要跟着状态走：停止前的通知是「进行中」（不可划掉），停掉后还留着一条假的在进行
+            nm.notify(1, notification())
             stopShown()
             stopSelf(startId)
             return START_NOT_STICKY
@@ -151,6 +159,7 @@ class PortService : Service() {
             aliasHeadroom = intent.getIntExtra(ALIAS, ALIAS_AUTO),
             sharedFont = intent.getStringExtra(FONT) ?: "",
             mtReplay = intent.getBooleanExtra(MT, false),
+            lowMem = intent.getBooleanExtra(LOW_MEM, false),
         )
         val began = try { operations.beginBuild(game, cfg) } catch (e: Exception) {
             AppLog.line("[RED] Build history could not be saved: ${e.message}")
@@ -160,6 +169,7 @@ class PortService : Service() {
         if (!began) {
             startForeground(1, notification())
             stopShown()
+            nm.cancel(1)   // no build began: nothing to report, and the detached notification would never go by itself
             return stop()
         }
         val taskId = port.buildId
@@ -182,6 +192,7 @@ class PortService : Service() {
                 intent.getIntExtra(ALIAS, ALIAS_AUTO),
                 intent.getStringExtra(FONT) ?: "", intent.getStringExtra(FIRMWARE) ?: "",
                 intent.getBooleanExtra(MT, false), intent.getStringExtra(PACK_DIR),
+                intent.getBooleanExtra(LOW_MEM, false), intent.getStringExtra(BUILD_CORE) ?: "",
             ) {
                 handler.post {
                     if (runner === taskRunner) {
@@ -201,6 +212,7 @@ class PortService : Service() {
             port.history.firstOrNull { it.id == taskId }?.let(completionCoordinator::complete)
             Toast.makeText(this, locale.str(R.string.build_executor_unavailable), Toast.LENGTH_LONG).show()
             stopShown()
+            nm.cancel(1)   // the build is over before it began: the detached notification would stay as it was
             stopSelf(startId)
         }
         return START_NOT_STICKY

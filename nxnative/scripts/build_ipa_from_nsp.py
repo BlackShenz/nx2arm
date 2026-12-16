@@ -322,13 +322,13 @@ def run(cmd, log, env=None, cwd=None, on_line=None):
     cmd = [str(c) for c in cmd]
     log.parent.mkdir(parents=True, exist_ok=True)
     tail = collections.deque(maxlen=40)
-    reds = []   # the red lines of the log: the reason is in one of them, and the last lines may hold only the noise behind it (a pool's children dying)
+    reds = collections.deque(maxlen=20)   # the log's red lines: the reason is in one of them, and the tail holds the lines behind it (a pool's children dying). Only the lines that start with the tag count: a traceback quotes the source line it failed on, and the compiler's diagnostics quote C lines that hold a red message
     p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', bufsize=1)
     try:
         with open(log, 'w') as f:
             for line in p.stdout:
                 f.write(line); tail.append(line)
-                if '[RED]' in line: reds.append(line.rstrip('\n'))
+                if line.startswith('[RED] '): reds.append(line.rstrip('\n'))
                 if on_line:
                     try: on_line(line.rstrip('\n'))
                     except Exception: pass   # progress never stops the build
@@ -339,10 +339,11 @@ def run(cmd, log, env=None, cwd=None, on_line=None):
         p.stdout.close()
     if p.returncode:
         PROG.end(ok=False)
-        if reds: PROG.say(f'---- red lines of {log} ----\n' + '\n'.join(reds[-20:]))
+        if reds: PROG.say(f'---- red lines of {log} ----\n' + '\n'.join(reds))
         PROG.say(f'---- last lines of {log} ----\n' + ''.join(tail).rstrip('\n'))
         tool = Path(cmd[1] if cmd[0] in (sys.executable, 'bash') else cmd[0]).name
-        raise BuildError(f'{tool} exit code {p.returncode}' + (f': {reds[-1]}' if reds else '') + f' (full output: {log})')
+        last = reds[-1][len('[RED] '):] if reds else ''   # the tag is not repeated here: the porter prints the error as '[RED] {e}'
+        raise BuildError(f'{tool} exit code {p.returncode}' + (f' (last red line: {last})' if reds else '') + f' (full output: {log})')
 
 
 def build_id(nso):
@@ -602,6 +603,19 @@ def nsp_versions(fam, builds):
     return out
 
 
+def provisional_stale(g_dir, fam, gamemod, want_pkg=None):
+    """Versions a cached provisional profile requires that are no longer in fam."""
+    if not (Path(g_dir) / 'game.tsv').exists():
+        return []
+    g = gamemod.load(g_dir)
+    builds = g.builds()
+    pkg_ver = want_pkg or g.get('package')
+    need = g.words('shader_versions')
+    versions = ([pkg_ver] if pkg_ver else []) + [v for v in need if v != pkg_ver]
+    have = nsp_versions(fam, builds)
+    return [v for v in versions if v not in have]
+
+
 def pick_nsps(fam, have, versions):
     """For each version to extract, (base game, update or None): v0 = the base game alone, v<N> = the base game + the update with version number N. When the base game is a merged dump,
     every version extracts from the base game's own file (the update's NCAs are in it): extract() runs that through nx_extract --merged"""
@@ -701,9 +715,9 @@ def survey(nsp_dir, app, fam, keys, repo, py, env, work_root=None):
     if gl: notes.append(f'{S["graphics"][1]}; the NVN shader steps are skipped: gl_shaders.py translates its GLSL sources (MVGL archives, main\'s strings'
                         + (', and the shaders it puts together at run time, captured by booting it on the Mac)' if S['gl_capture'][0] else ')'))
     notes += [S[k][1] for k in ('glslc_capture',) if S[k][0]]
-    if S['ue_decode'][0]:   # the manifest has no pak footers, so both kinds are named; the build tells them apart by the footer's version (uepak.py)
-        notes.append(f'{rom["exts"].get(".pak", 0)} Unreal pak(s): version 11 paks keep the shaders Oodle-compressed in shader code archives (Octopath Traveler 0), decoded by booting the game on the Mac; '
-                     'legacy paks (version 4, DRAGON QUEST XI S) keep them inline in the cooked packages, which the shader split reads through the game\'s own decoder (LZ5) in the Mac host')
+    if S['ue_decode'][0]:   # the manifest lists filenames but has no pak indexes
+        notes.append(f'{rom["exts"].get(".pak", 0)} potential Unreal pak(s). The build reads their directory indexes to find shader code archives or inline shaders in cooked packages. '
+                     "Some archives and pak compression methods use the game's own decoder.")
     if extra: notes.append('modules besides main / sdk: {}; the provisional profile loads {} (load order main, subsdk*, sdk)'.format(", ".join(f'{n} ({mods[n]["kind"]})' for n in extra), G["modules"][0]))
     if rom['mags']['UnityFS'] or 'Unity IL2CPP' in F['markers']: notes.append('Unity: the shaders are Shader objects in UnityFS bundles and data.unity3d, which shader_split.py reads through unityfs.py (written for Unity 2020.3\'s Switch format, also read for 2017.4, 2018.3, 2022.3 and 6000.0; check other Unity versions first)')
     if F['glslc']: notes.append(f'main has {F["glslc"]} GLSLC compiler output magics (0x19866891): shader_split.py takes those that are whole outputs (13 Sentinels and the KTGL games compile their shaders into main; Unity\'s player has 11 of its own)')
@@ -920,12 +934,34 @@ def extracted(log):   # (files, bytes) from the summary lines nx_extract wrote t
     return (sum(int(n) for n, _ in rows), int(sum(float(mb) for _, mb in rows) * 2**20)) if rows else None
 
 
+def merged_patches(log, tid):
+    """The update versions a merged dump holds for title ID tid (its update's title is tid | 0x800), from nx_extract --merged's "content meta <title ID> type Patch version <N>"
+    lines in log; None without the log"""
+    try: text = log.read_text(encoding='utf-8', errors='replace')
+    except OSError: return None
+    return sorted({int(v) for t, v in re.findall(r'content meta ([0-9a-f]{16}) type Patch version (\d+)', text) if int(t, 16) == tid | 0x800})
+
+
+def merged_note(base, name, log, g):
+    """An untagged merged dump is taken for the newest update the profile registers on its name alone (nsp_versions): say which update it really holds when that is
+    another one, so a build mismatch names its cause. Issue #699: an OCTOPATH TRAVELER 0 card dump holds update 1.0.1, the profile registers 1.0.5 (v327680), and
+    the port went on from a derived profile without the game's patches and failed on the device"""
+    if name == 'v0' or merged_version(base, name) is not None: return
+    try: tid = int(str(g.get('title_id') or ''), 16)
+    except ValueError: return
+    held = merged_patches(log, tid)
+    if held is None or (held and f'v{held[-1]}' == name): return   # no log, or the update it was taken for
+    why = (f'holds update v{held[-1]}' if held else 'holds no update') + f', not {name}: its name has no [v<N>] tag, so it was taken for {name}, the newest update the game profile registers'
+    say(f'[RED] {base.name} {why}. Put the {name} update NSP beside it (named with its [v<N>] tag) to port {name}')
+
+
 def extract(nx, keys, ex, name, base, upd, cmp_dir, logs, g):   # the build IDs are checked by the caller (build_mismatch)
     dst, marker, log = ex / name, g.get('romfs_marker'), logs / f'extract_{name}.log'
     if (dst / 'ExeFS' / 'main').exists() and (dst / 'RomFS' / marker).exists():
         PROG.stage(f'extract {name}')
         say(f'reusing the extracted {name}: {dst}')
         PROG.end('reused')
+        if upd == base: merged_note(base, name, log, g)
         return dst
     tmp = ex / (name + '.partial'); rmtree(tmp)
     last = extracted(log)   # the last extraction of this version (its log is about to be overwritten) has the exact size; without one, the NSPs' size is the estimate
@@ -936,6 +972,7 @@ def extract(nx, keys, ex, name, base, upd, cmp_dir, logs, g):   # the build IDs 
                       # update's program and control NCAs carry the base game's title ID, so the ordinary pick could not tell them apart — and the version number selects the patch
                       # (0: none; an untagged dump: none passed, the newest patch in the dump, the build-ID check decides — merged_version)
         run(merged_args(nx, keys, base, tmp, merged_version(base, name)) + ([cmp_dir] if cmp_dir else []) + (['--allow-damaged'] if ALLOW_DAMAGED else []), log)
+        merged_note(base, name, log, g)
     else:
         run([nx, keys, base, upd or '-', tmp] + ([cmp_dir] if cmp_dir else []) + (['--allow-damaged'] if ALLOW_DAMAGED else []), log)
     swap_in(tmp, dst)
@@ -984,7 +1021,7 @@ def patch_files(repo, exe_dir, mods):
     return [p for p in [repo / 'dm/tools/sdk_patches.py'] + sorted((repo / 'dm/games').glob('*/patches.py')) if any(i in p.read_text(errors='replace') for i in ids)]
 
 
-def collect_nros(py, repo, romfs, dst, env, logs):
+def collect_nros(py, repo, romfs, dst, env, logs, online_sdk=False):
     """The NROs a game registers in NRR files (RomFS *.nrr) and loads at run time with nn::ro, found by their SHA-256 as loose files or inside the RomFS's archives (dm/tools/nro_collect.py):
     {module name: NRO path}, {} for a game without NRRs. The host maps their rewritten copies at start and loads one when the game asks (loader.c "NRO modules"; Super Smash Bros. Ultimate:
     98 in data.arc). Reused while the NRRs, RomFS tree and collection tools are unchanged"""
@@ -993,7 +1030,8 @@ def collect_nros(py, repo, romfs, dst, env, logs):
     if not nrrs:
         rmtree(dst); rmtree(kf)   # an update can remove its NRRs: do not carry the previous manifest into the rewrite
         return {}
-    key = fingerprint(('files', nrrs + [repo / f for f in ('dm/tools/nro_collect.py', 'dm/tools/nso_syms.py', 'dm/gfx/tools/smash_arc.py')]), ('tree', romfs))
+    key = fingerprint(('files', nrrs + [repo / f for f in ('dm/tools/nro_collect.py', 'dm/tools/nso_syms.py', 'dm/gfx/tools/smash_arc.py')]), ('tree', romfs), ('online_sdk', str(online_sdk)))
+    if online_sdk: env = {**env, 'NX2A_ALLOW_ONLINE_SDK': '1'}   # the profile's `online_sdk 1`: the game needs its online SDK's code (Teenage Mutant Ninja Turtles: Shredder's Revenge calls a null online object without it)
     if not ((dst / 'nro.tsv').is_file() and reused(kf, key) is not None):
         tmp = dst.with_name(dst.name + '.partial'); rmtree(tmp)
         PROG.set(step=f'finding the NROs {len(nrrs)} NRR files register')
@@ -1015,7 +1053,7 @@ def rewrite(py, repo, exe_dir, out, env, logs, g):
     mods = g.words('modules')
     PROG.stage('rewrite', step='checking the inputs')
     nro_dir = out.with_name('nro_' + out.name.removeprefix('patched_'))
-    nros = collect_nros(py, repo, exe_dir.parent / 'RomFS', nro_dir, env, logs)
+    nros = collect_nros(py, repo, exe_dir.parent / 'RomFS', nro_dir, env, logs, online_sdk=getattr(g, 'get', lambda k, d='': d)('online_sdk', '') == '1')
     manifest = nro_dir / 'nro.tsv'
     src = {m: exe_dir / m for m in mods} | nros
     names = list(src)
@@ -1417,7 +1455,8 @@ def split_shaders(py, repo, roms, mains, pkg, env, logs, g, provisional=False, o
     kf = pkg.with_name(pkg.name + '.key')
     key = None if provisional or ALLOW_DAMAGED else fingerprint(('files', tool_files(repo)), ('files', profile_files(g)),
         *[x for r, m in zip(roms, mains) for x in (('files', [m]), ('tree', r), ('files', sorted((r.parent / 'glslc_capture').glob('*.glslc'))),
-                                                   ('files', sorted((r.parent / 'ue_shaders').glob('*.ushaderbytecode'))))], *([('tree', aoc)] if aoc else []))
+                                                   ('files', sorted((r.parent / 'ue_shaders').glob('*.ushaderbytecode'))),
+                                                   ('tree', r.parent / 'ue3_shader_cache'))], *([('tree', aoc)] if aoc else []))
     if key and pkg.is_dir() and (note := reused(kf, key)) is not None:
         PROG.end(f'{note}, reused (inputs unchanged)'); return package_key(pkg)
     if oodle:   # the packs are decoded by the game's own Oodle in the Mac host (dm/host/hle_oodle.c)
@@ -1429,7 +1468,7 @@ def split_shaders(py, repo, roms, mains, pkg, env, logs, g, provisional=False, o
     m = re.search(r'shaders: (\d+) \(', (logs / 'shader_split.log').read_text(errors='replace'))
     if m and m.group(1) == '0':   # dmsh_build.py would make no library, and the iOS shader step stop with no word of why
         raise BuildError('the shader split found no shaders in main or the RomFS: the game keeps them in a form shader_split.py does not read; locate them (docs/agents) and add a reader')
-    if provisional:   # a provisional profile takes the tables as they come
+    if provisional or any(not g.table(n).is_file() for n in names):   # a provisional profile, or one shipped without its shader tables (BRAVELY DEFAULT II's phone config), takes the tables as they come
         for n in names: shutil.copyfile(tmp / 'tables' / n, g.table(n))
     else:
         # Data rows byte-identical to the profile's = the same game files the tables were built from; if not, stop (the profile's tables are left alone). Only data rows are compared: the header of Engage's profile tables was written by an older shader_split
@@ -1758,7 +1797,12 @@ def main(args=None):
         if missing: raise BuildError(f'the current Python ({sys.executable}) is missing modules: {", ".join(missing)}')
         if not shutil.which('dotnet', path=env['PATH']): raise BuildError('dotnet not found (.NET SDK 10)')
         pdir = Path(os.path.expanduser(args.profile_out or PROFILE_OUT)).resolve() if (args.profile_out or PROFILE_OUT) else nsp_dir / f'{app:016X}_build' / 'profile'
-        if (pdir / f'{app:016X}' / 'game.tsv').exists() and not (args.survey_only or SURVEY_ONLY):
+        g_prov = pdir / f'{app:016X}'
+        stale = provisional_stale(g_prov, fam, gamemod, args.package or PACKAGE) if not (args.survey_only or SURVEY_ONLY) else []
+        if stale:
+            say(f'provisional profile for {app:016X} needs {", ".join(stale)}, which is no longer in the NSP folder: re-surveying')
+            (g_prov / 'game.tsv').unlink(missing_ok=True)
+        if (g_prov / 'game.tsv').exists() and not (args.survey_only or SURVEY_ONLY):
             say(f'no game profile for {app:016X}: reusing the provisional profile from the last run (delete it to survey again)')
         else:
             facts = survey(nsp_dir, app, fam, keys, repo, py, env)

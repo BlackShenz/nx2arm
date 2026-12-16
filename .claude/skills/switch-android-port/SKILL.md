@@ -21,6 +21,7 @@ Other references:
 - `references/switches.md`: every host and backend switch, and whether it changes live.
 - `references/hdr-corruption.md`: bounded dynamic HDR captures, NaN/infinity analysis, single-pixel draw/depth history, and shader-repair reversals.
 - `references/neo-case-study.md`: NEO's bring-up, bug by bug, with numbers and dead ends.
+- `references/device-cli.md`: the phone's command line — the app's glibc environment, the porter and the tools on the device, the headless host, and the traps of writing into the phone's toolchain.
 - `nxnative/docs/agents/03-bringup.md` and `05-debugging.md`: upstream's failure catalogue and debugging recipes. Written for Apple, but the host and rewriter parts apply here too.
 
 ## Rules for working on the device
@@ -78,8 +79,9 @@ Details and the cases behind them: `references/playbook.md`.
 2. Check that CPU replay and GPU work overlap (`DM_NVN_SEQ=N` traces the render thread); submit in pieces (`DM_VK_CB_DRAWS`) or `DM_NVN_ASYNC=1`.
 3. Cut passes and reuse descriptor sets before anything else in the backend.
 4. Pacing problems: `adaptive frame rate` and `the game sets present interval` lines; pin a rate with `env DM_FPS_PIN=40` before blaming the governor.
-5. Hitches left: sample per-thread CPU from `/proc/<pid>/task/*/stat`.
-6. GPU profile with `DM_VK_PASS_TIMES=1`; when load/store A/B saves under 1 ms the cost is the game's own shading, and the remaining levers lower quality: the user's call.
+5. **A rate that is not the one the profile names** is usually a row, not a bug: `fps_target` in `game.tsv`, the `pacing` preset in `android.tsv`, the pack's `env.txt` and the player's rate pin override each other in that order (the table in `nx2android-dev/references/new-game-profile.md`). Read the log's `pacing:` line and `env.txt` first — Octopath Traveler II's `fps_target 60` ran at the game's 30 because its `android.tsv` says `pacing game`.
+6. Hitches left: sample per-thread CPU from `/proc/<pid>/task/*/stat`.
+7. GPU profile with `DM_VK_PASS_TIMES=1`; when load/store A/B saves under 1 ms the cost is the game's own shading, and the remaining levers lower quality: the user's call.
 
 ## Measurement traps
 

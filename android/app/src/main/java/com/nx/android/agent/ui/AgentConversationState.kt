@@ -23,6 +23,7 @@ import com.nx.android.agent.runtime.AgentSessionStore
 import com.nx.android.agent.runtime.AgentSettingsStore
 import com.nx.android.core.di.ApplicationCoroutineScope
 import com.nx.android.core.storage.AppPaths
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -32,7 +33,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
-import java.io.File
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -73,6 +73,12 @@ data class AgentUiState(
 
     /** 主会话的累计用量：引擎那本账上的数（面板上那一栏）。 */
     val sessionUsage: AgentTokenUsage = AgentTokenUsage(),
+
+    /** 一笔手动压缩在途：用量面板的按钮显示进行中。 */
+    val compacting: Boolean = false,
+
+    /** 上一笔手动压缩失败了：用量面板把这句话显示出来（会话没动）。 */
+    val compactFailed: Boolean = false,
 
     /** 这一局派生过的子 Agent 合计花了多少（各次运行自己的用量加起来）。 */
     val subagentUsage: AgentTokenUsage = AgentTokenUsage(),
@@ -163,6 +169,12 @@ class AgentConversationState @Inject constructor(
     @Volatile private var piRunning = false
     @Volatile private var piResult: String? = null
     @Volatile private var subagents: List<AgentSubagent> = emptyList()
+
+    /** 一笔手动压缩在途。 */
+    @Volatile private var compacting = false
+
+    /** 上一笔手动压缩失败了。 */
+    @Volatile private var compactFailed = false
 
     /** 哪次调用派出了哪一次运行（卡片与清单都要靠它对上） */
     @Volatile private var subagentRuns: Map<String, AgentSubagent> = emptyMap()
@@ -259,6 +271,8 @@ class AgentConversationState @Inject constructor(
             usageTokens = usageTokens,
             usageWindow = usageWindow,
             sessionUsage = sessionUsage,
+            compacting = compacting,
+            compactFailed = compactFailed,
             // 子代理那半是各次运行自己的用量加起来：数都是引擎写的，App 只做加法
             subagentUsage = subagents.fold(AgentTokenUsage()) { acc, run -> acc + run.usage },
             profiles = profiles,
@@ -410,22 +424,63 @@ class AgentConversationState @Inject constructor(
     }
 
     /**
+     * 立刻压缩主会话的上下文：引擎把旧轮次摘要成一条，占用当场降下来。
+     *
+     * 压缩是引擎真跑一轮摘要（几十秒），按钮那边显示进行中；成了重读历史——摘要进了
+     * 会话（一张摘要卡片），环上的数也跟着落下去。败了会话没动，面板上留一句话。
+     */
+    fun compact() {
+        if (conversation.running || compacting) return
+        compacting = true
+        compactFailed = false
+        publish()
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { chat.compact() }
+            compacting = false
+            compactFailed = result.isFailure
+            if (result.isSuccess) {
+                // 摘要进了会话：重读历史，摘要卡片与占用都是新的
+                historyLoaded = false
+                load(prefer = null)
+            }
+            publish()
+        }
+    }
+
+    /**
      * 子 Agent 的清单：会话文件里的记录（跑完的）+ 还在写的 transcript（在跑的）。
      *
      * 派生一次的工具调用带着那个子 Agent 的 prompt——它是工具调用与 transcript 之间唯一的
      * 准确联系，靠它把类型和任务对上。
      */
     fun refreshSubagents() {
-        val path = activePath
         val calls = subagentCalls()
         scope.launch {
-            val listed = withContext(Dispatchers.IO) { subagentStore.list(path, calls) }
+            // the path is read on disk: it must not be read on the main thread
+            val listed = withContext(Dispatchers.IO) {
+                subagentStore.list(currentSessionPath(), calls)
+            }
             subagents = listed.runs
             subagentRuns = listed.byCall
             // 子代理在跑的时候，档案上的进展也在变：两秒读一次，玩家看得见它干到哪了
             readCaseProgress()
             publish()
         }
+    }
+
+    /**
+     * 引擎此刻在答的那一局的会话文件。
+     *
+     * 指针（`activePath`）是引擎在**一轮结束时**报上来的路径：第一轮派出的子 Agent 跑的时候
+     * 它还指着上一轮，面板就找不到这一轮子 Agent 的 transcript（空着）。所以跑着的时候读的是
+     * 「引擎此刻在写的那个玩家会话文件」——子 Agent 的会话文件同时在写，但它们不算玩家的会话。
+     * 闲下来时反过来：玩家在看的那一局，指针说了算（刚切过对话时，引擎还没往新文件上写，
+     * 最新的文件还是上一局的）。
+     */
+    private fun currentSessionPath(): String? {
+        val pointed = activePath?.takeIf { File(it).isFile }
+        return if (conversation.running) catalog.current()?.path ?: pointed
+        else pointed ?: catalog.current()?.path
     }
 
     /**
@@ -439,7 +494,7 @@ class AgentConversationState @Inject constructor(
             while (true) {
                 delay(2000)
                 val listed = withContext(Dispatchers.IO) {
-                    subagentStore.list(activePath, subagentCalls())
+                    subagentStore.list(currentSessionPath(), subagentCalls())
                 }
                 subagents = listed.runs
                 subagentRuns = listed.byCall
@@ -477,7 +532,7 @@ class AgentConversationState @Inject constructor(
     /** 子 Agent 的完整对话：它自己的会话文件（还在跑的就是它的 transcript）。 */
     suspend fun subagentConversation(subagent: AgentSubagent): List<AgentMessage> =
         withContext(Dispatchers.IO) {
-            val messages = subagentStore.conversation(subagent, activePath)
+            val messages = subagentStore.conversation(subagent, currentSessionPath())
             PiHistoryMapper.map(messages)
         }
 

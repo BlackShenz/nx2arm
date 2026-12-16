@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -50,20 +52,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.AddComment
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.IosShare
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -75,11 +75,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -97,6 +99,8 @@ import com.nx.android.R
 import com.nx.android.agent.AgentMessage
 import com.nx.android.agent.AgentPresets
 import com.nx.android.agent.AgentRole
+import com.nx.android.core.storage.AppPaths
+import com.nx.android.data.GamespecImporter
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
@@ -141,8 +145,6 @@ fun AgentDrawerHost(
     onCollapse: () -> Unit,
     onExpand: () -> Unit,
     onOpenSettings: () -> Unit = {},
-    /** 导出这局的攻关档案（只有游戏页给得起这个动作） */
-    onExportGamespec: (() -> Unit)? = null,
     /** 修好了之后「去跑一下」：按 title ID 把那一局交到游戏页 */
     onRunGame: (String) -> Unit = {},
 ) {
@@ -185,7 +187,6 @@ fun AgentDrawerHost(
                 onCollapse = onCollapse,
                 onExpand = onExpand,
                 onOpenSettings = onOpenSettings,
-                onExportGamespec = onExportGamespec,
                 onRunGame = onRunGame,
                 modifier = Modifier.offset { IntOffset((slide.value * widthPx).roundToInt(), 0) },
             )
@@ -209,8 +210,6 @@ fun AgentPanel(
     onCollapse: () -> Unit,
     onExpand: () -> Unit,
     onOpenSettings: () -> Unit = {},
-    /** 导出这局的攻关档案（只有游戏页给得起这个动作） */
-    onExportGamespec: (() -> Unit)? = null,
     /** 修好了之后「去跑一下」：按 title ID 把那一局交到游戏页 */
     onRunGame: (String) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -220,11 +219,28 @@ fun AgentPanel(
     var toolsOverlay by remember { mutableStateOf<AgentMessage?>(null) }
     // the sub-agents overlay: the list of this chat's runs, and the one that is open
     var agentsOpen by remember { mutableStateOf(false) }
-    // 「贡献上游」的二次确认：导出前先问一句——玩家要拿这个包去上游提 issue
-    var exportConfirm by remember { mutableStateOf(false) }
     // 这一局的用量：点头部那个占用数字才弹出来
     var usageOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    // 选 AI 修复包：App 只把包复制进来并预填一句话，玩家点发送才开工
+    val importer = remember(context) { GamespecImporter(AppPaths(context.applicationContext)) }
+    val pickFixPackage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        importer.import(context, uri)
+            .onSuccess { file ->
+                conversation.updateDraft(
+                    context.getString(R.string.agent_fix_package_prompt, file.name),
+                )
+                Toast.makeText(context,
+                    context.getString(R.string.agent_fix_package_selected, file.name),
+                    Toast.LENGTH_SHORT).show()
+            }
+            .onFailure {
+                Toast.makeText(context,
+                    context.getString(R.string.agent_fix_package_failed, it.message.orEmpty()),
+                    Toast.LENGTH_SHORT).show()
+            }
+    }
     val copiedWord = stringResource(R.string.agent_copied)
     val copyLabel = stringResource(R.string.agent_title)
     val clipboard = remember(context) {
@@ -432,93 +448,77 @@ fun AgentPanel(
                     }
                     // the model chip: what answers now; the menu lists the models the player configured
                     var modelMenu by remember { mutableStateOf(false) }
-                    GlassChip(
-                        modifier = Modifier.fillMaxWidth().height(32.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        onClick = { modelMenu = !modelMenu },
-                    ) {
-                        Box(
-                            Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (state.configured) AgentPalette.Ready else AgentPalette.Idle),
-                        )
-                        Text(
-                            state.profiles.firstOrNull { it.id == state.activeProfileId }?.modelName
-                                .orEmpty()
-                                .ifBlank { stringResource(R.string.agent_model_unset) },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = AgentPalette.Ink,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(
-                            Icons.Filled.KeyboardArrowDown,
-                            null,
-                            Modifier.size(13.dp),
-                            tint = AgentPalette.Ink2,
-                        )
-                    }
-                    GlassMenu(
-                        expanded = modelMenu,
-                        onDismiss = { modelMenu = false },
-                        // a Popup has no parent width: fillMaxWidth here once stretched to the screen
-                        modifier = Modifier.width(224.dp),
-                    ) {
-                        if (state.profiles.isEmpty()) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        stringResource(R.string.agent_model_unset),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = AgentPalette.Ink2,
-                                    )
-                                },
-                                onClick = { modelMenu = false },
+                    // the menu hangs under the chip: the popup's parent is this box, so it opens
+                    // where the chip is and not at the top of the column
+                    Box(Modifier.fillMaxWidth()) {
+                        GlassChip(
+                            modifier = Modifier.fillMaxWidth().height(32.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            onClick = { modelMenu = !modelMenu },
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (state.configured) AgentPalette.Ready else AgentPalette.Idle),
+                            )
+                            Text(
+                                state.profiles.firstOrNull { it.id == state.activeProfileId }?.modelName
+                                    .orEmpty()
+                                    .ifBlank { stringResource(R.string.agent_model_unset) },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = AgentPalette.Ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                Icons.Filled.KeyboardArrowDown,
+                                null,
+                                // the arrow turns when the menu is open
+                                Modifier.size(13.dp).rotate(if (modelMenu) 180f else 0f),
+                                tint = AgentPalette.Ink2,
                             )
                         }
-                        state.profiles.forEach { profile ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        // one name per row: the player's own name first, the model
-                                        // name when they gave none. A long name is cut, not squeezed.
-                                        profile.label.ifBlank { profile.modelName },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = AgentPalette.Ink,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
+                        GlassMenu(
+                            expanded = modelMenu,
+                            onDismiss = { modelMenu = false },
+                            // a Popup has no parent width: the chip's own width, so the menu's right
+                            // edge lines up with the chip's
+                            modifier = Modifier.width(220.dp),
+                            alignment = Alignment.TopStart,
+                            // below the chip, with a finger's gap
+                            offset = IntOffset(0, with(LocalDensity.current) { 36.dp.roundToPx() }),
+                        ) {
+                            if (state.profiles.isEmpty()) {
+                                GlassMenuRow(
+                                    stringResource(R.string.agent_model_unset),
+                                    ink = AgentPalette.Ink2,
+                                    onClick = { modelMenu = false },
+                                )
+                            }
+                            state.profiles.forEach { profile ->
+                                GlassMenuRow(
+                                    // one name per row: the player's own name first, the model name
+                                    // when they gave none. A long name is cut, not squeezed.
+                                    profile.label.ifBlank { profile.modelName },
+                                    onClick = {
+                                        modelMenu = false
+                                        conversation.selectProfile(profile.id)
+                                    },
+                                )
+                            }
+                            HorizontalDivider(color = AgentPalette.Hairline)
+                            GlassMenuRow(
+                                stringResource(R.string.agent_menu_settings),
+                                icon = Icons.Filled.Settings,
+                                ink = AgentPalette.Ink2,
                                 onClick = {
                                     modelMenu = false
-                                    conversation.selectProfile(profile.id)
+                                    onOpenSettings()
                                 },
                             )
                         }
-                        HorizontalDivider(color = AgentPalette.Hairline)
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    stringResource(R.string.agent_menu_settings),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = AgentPalette.Ink2,
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Filled.Settings,
-                                    null,
-                                    Modifier.size(14.dp),
-                                    tint = AgentPalette.Ink2,
-                                )
-                            },
-                            onClick = {
-                                modelMenu = false
-                                onOpenSettings()
-                            },
-                        )
                     }
                     // the sub-agents entry: this chat's runs, and the ones still going
                     GlassChip(
@@ -557,28 +557,49 @@ fun AgentPanel(
                             )
                         }
                     }
-                    // 贡献上游：把这局的档案打成 zip 交给系统分享，玩家拿去上游提 issue
-                    if (onExportGamespec != null) {
-                        GlassChip(
-                            modifier = Modifier.fillMaxWidth().height(32.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            onClick = { exportConfirm = true },
-                        ) {
-                            Icon(
-                                Icons.Filled.IosShare,
-                                null,
-                                Modifier.size(13.dp),
-                                tint = AgentPalette.Ink2,
-                            )
-                            Text(
-                                stringResource(R.string.agent_gamespec_export),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = AgentPalette.Ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+                    // 选 AI 修复包：系统文件管理器挑一个 zip，只预填一句话，不替玩家开工
+                    GlassChip(
+                        modifier = Modifier.fillMaxWidth().height(32.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        onClick = { pickFixPackage.launch(arrayOf("application/zip", "application/octet-stream")) },
+                    ) {
+                        Icon(
+                            Icons.Filled.FolderOpen,
+                            null,
+                            Modifier.size(13.dp),
+                            tint = AgentPalette.Ink2,
+                        )
+                        Text(
+                            stringResource(R.string.agent_fix_package_pick),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AgentPalette.Ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    // 修复游戏转构建包：预填批量收割任务（旧格式案卷 → configs/ 构建包），玩家点发送才开工
+                    GlassChip(
+                        modifier = Modifier.fillMaxWidth().height(32.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        onClick = {
+                            conversation.updateDraft(context.getString(R.string.agent_harvest_prompt))
+                        },
+                    ) {
+                        Icon(
+                            Icons.Filled.Build,
+                            null,
+                            Modifier.size(13.dp),
+                            tint = AgentPalette.Ink2,
+                        )
+                        Text(
+                            stringResource(R.string.agent_harvest_chip),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AgentPalette.Ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                     // quick asks: they follow the page context and stay while the agent works.
                     // 只有还没开聊的新会话才给它们——开了聊就不打扰了。
@@ -668,16 +689,9 @@ fun AgentPanel(
                                 modifier = Modifier.width(292.dp),
                             ) {
                                 state.sessions.take(6).forEach { meta ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                meta.title,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = if (meta.path == state.activePath) AgentPalette.Quick else AgentPalette.Ink,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        },
+                                    GlassMenuRow(
+                                        meta.title,
+                                        ink = if (meta.path == state.activePath) AgentPalette.Quick else AgentPalette.Ink,
                                         onClick = {
                                             sessionMenu = false
                                             conversation.requestSwitch(meta.path)
@@ -685,16 +699,9 @@ fun AgentPanel(
                                     )
                                 }
                                 HorizontalDivider(color = AgentPalette.Hairline)
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            stringResource(R.string.agent_action_new_session),
-                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = AgentPalette.Cream,
-                                            ),
-                                        )
-                                    },
+                                GlassMenuRow(
+                                    stringResource(R.string.agent_action_new_session),
+                                    bold = true,
                                     onClick = {
                                         sessionMenu = false
                                         conversation.requestSwitch(null)
@@ -751,6 +758,9 @@ fun AgentPanel(
                 session = state.sessionUsage,
                 subagents = state.subagentUsage,
                 subagentRuns = state.subagents.size,
+                compacting = state.compacting,
+                compactFailed = state.compactFailed,
+                onCompact = { conversation.compact() },
                 onDismiss = { usageOpen = false },
             )
         }
@@ -760,37 +770,6 @@ fun AgentPanel(
             onConfirm = { conversation.confirmSwitch() },
             onDismiss = { conversation.dismissSwitch() },
         )
-        // 「贡献上游」的二次确认：包里是这一局的档案，玩家要拿着它去上游提 issue
-        if (exportConfirm) {
-            AlertDialog(
-                onDismissRequest = { exportConfirm = false },
-                title = {
-                    Text(
-                        stringResource(R.string.agent_gamespec_export),
-                        fontWeight = FontWeight.Bold,
-                    )
-                },
-                text = {
-                    Text(
-                        stringResource(R.string.agent_gamespec_confirm_text),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        exportConfirm = false
-                        onExportGamespec?.invoke()
-                    }) {
-                        Text(stringResource(R.string.common_export))
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { exportConfirm = false }) {
-                        Text(stringResource(R.string.common_cancel))
-                    }
-                },
-            )
-        }
     }
     } // MaterialTheme(agent light)
 }
@@ -975,6 +954,46 @@ private fun GlassMenu(
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
             content = content,
+        )
+    }
+}
+
+/**
+ * A row in the glass menu: a name, an optional icon, and a tap that answers.
+ *
+ * The Material dropdown row is not used here: it brings its own height and padding, and in a
+ * glass popup it reads like a different app. This one fills the menu's width, keeps the name on
+ * one line (cut, not squeezed) and takes the popup's own radius.
+ */
+@Composable
+private fun GlassMenuRow(
+    text: String,
+    icon: ImageVector? = null,
+    ink: Color = AgentPalette.Ink,
+    bold: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (icon != null) {
+            Icon(icon, null, Modifier.size(14.dp), tint = AgentPalette.Ink2)
+        }
+        Text(
+            text,
+            style = MaterialTheme.typography.labelLarge.let {
+                if (bold) it.copy(fontWeight = FontWeight.SemiBold) else it
+            },
+            color = ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
     }
 }

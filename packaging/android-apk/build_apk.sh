@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # Build the phone app: the payload (the rootfs, the build tools, the tool's tree) and the APK.
 #
-#   bash packaging/android-apk/build_apk.sh [debug|release]
+#   bash packaging/android-apk/build_apk.sh [debug|release] [--no-payload] [--payload-ref <ref>] [--edge-ref <ref>]
+#
+# **The default build is the dual-source release shape**: the payload's tool tree and game profiles
+# are staged from the frozen trunk (`arm`), and the edge config carries `arm..arm-quick` over it — so
+# every APK lists main and edge in the build-core picker. `--payload-ref HEAD` turns it into a dev
+# build whose payload is the checkout itself (the edge diff goes empty and is skipped). --edge-ref
+# names the ref the edge config carries (default arm-quick; a release build passes HEAD, the tag).
 #
 # The steps:
 #   1. the rootfs from the nixport payload release (the patched glibc, Python and the rest of the runtime)
@@ -16,17 +22,44 @@ cd -- "$(dirname -- "$0")/../.."
 root=$PWD
 here=$root/packaging/android-apk
 cache=$here/.cache
-variant=${1:-debug}
-# --no-payload: only the app, without the rootfs and the build tools (the phone already has them unpacked)
-payload_flag=""
-for a in "$@"; do
-    [[ $a == --no-payload ]] && payload_flag="-PnoPayload"
-done
 
 die() { echo "android-apk: $*" >&2; exit 1; }
 
+variant=debug
+# --no-payload: only the app, without the rootfs and the build tools (the phone already has them unpacked)
+payload_flag=""
+payload_ref="arm"    # the frozen trunk; --payload-ref HEAD turns this into a checkout-payload dev build
+edge_ref="arm-quick"
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        debug|release) variant=$1 ;;
+        --no-payload) payload_flag="-PnoPayload" ;;
+        --payload-ref) [[ $# -ge 2 ]] || die "--payload-ref needs a ref"; payload_ref=$2; shift ;;
+        --edge-ref) [[ $# -ge 2 ]] || die "--edge-ref needs a ref"; edge_ref=$2; shift ;;
+        *) die "unknown argument: $1 (usage: build_apk.sh [debug|release] [--no-payload] [--payload-ref <ref>] [--edge-ref <ref>])" ;;
+    esac
+    shift
+done
+# the dual-source build's refs, handed to build_assets.py
+ref_args=()
+[[ -n $payload_ref ]] && ref_args+=(--payload-ref "$payload_ref")
+[[ -n $edge_ref ]] && ref_args+=(--edge-ref "$edge_ref")
+# a clone without the trunk branch falls back to the checkout: a dev build whose edge diff goes empty
+if [[ -n $payload_ref ]] && ! git rev-parse --verify --quiet "$payload_ref" >/dev/null; then
+    echo ">> warning: $payload_ref is not in this checkout, staging the payload from the checkout (dev build, no edge config)"
+    ref_args=()
+fi
+
 command -v gh >/dev/null || die "the gh CLI is needed (the rootfs comes from the nixport payload release)"
-command -v python3 >/dev/null || die "python3 is needed"
+# The scripts need Python 3.11+: macOS's /usr/bin/python3 is 3.9, whose TLS stack stalls on the Debian index.
+# The first interpreter that is new enough wins: the Homebrew names, then whatever python3 is.
+py=
+for c in python3.12 python3.11 python3.13 python3.14 python3; do
+    command -v "$c" >/dev/null || continue
+    if "$c" -c 'import sys; raise SystemExit(sys.version_info < (3, 11))' 2>/dev/null; then py=$c; break; fi
+done
+[[ -n $py ]] || die "Python 3.11+ is needed (macOS's own python3 is 3.9): install one or put it first on PATH"
+echo ">> python: $py ($("$py" -c 'import platform; print(platform.python_version())'))"
 
 # The Gradle build needs a JDK the Android plugin can make its image with (jlink): a GraalVM fails
 # there ("Failed to transform core-for-system-modules.jar"). Android Studio's own runtime is the one
@@ -52,18 +85,19 @@ fi
 
 # 2. the build tools
 echo ">> the build tools"
-python3 "$here/fetch_debs.py" --out "$cache/debs" --cache "$cache/.deb-cache" glslc >/dev/null
-python3 "$here/build_toolchain.py" --out "$cache/toolchain" --cache "$cache" --debs "$cache/debs"
+"$py" "$here/fetch_debs.py" --out "$cache/debs" --cache "$cache/.deb-cache" glslc >/dev/null
+"$py" "$here/build_toolchain.py" --out "$cache/toolchain" --cache "$cache" --debs "$cache/debs"
 
 # 3. the payload the app ships
 echo ">> the app's assets"
 if [[ -n $payload_flag ]]; then
     echo "   skipped (--no-payload): the phone must already have the environment"
 else
-    python3 "$here/build_assets.py" --out "$cache/assets" --apk-out "$cache/apk-assets" \
-        --payload "$cache/payload-arm64.tar.gz" --toolchain "$cache/toolchain"
+    [[ -n $payload_ref ]] && echo "   the payload's source: $payload_ref (the edge config: ${edge_ref:-arm-quick} over it)"
+    "$py" "$here/build_assets.py" --out "$cache/assets" --apk-out "$cache/apk-assets" \
+        --payload "$cache/payload-arm64.tar.gz" --toolchain "$cache/toolchain" ${ref_args[@]+"${ref_args[@]}"}
     # nx_extract for the phone, built here (the phone's .NET SDK cannot): after the assets, which it joins
-    python3 "$here/build_nx_extract.py" || echo "   (no nx_extract for the phone: the .NET SDK is missing)"
+    "$py" "$here/build_nx_extract.py" || echo "   (no nx_extract for the phone: the .NET SDK is missing)"
     # The phone runs the C# tools but cannot build them: without them it would try to build the shader
     # translator itself and wait for a network that is not there.
     for t in "$cache/assets/tool/tools/nx_extract/nx_extract" "$cache/assets/tool/tools/dmsh_xlate/dmsh_xlate.dll"; do
@@ -76,13 +110,13 @@ fi
 # for the data pack (the host hands the loader the folder it sits in, and the loader looks the hooks up there).
 # The phone has no C++ compiler, so it is built here. Not part of the payload: the app needs it either way.
 echo ">> the Vulkan driver loader"
-python3 "$here/build_adrenotools.py" --out "$cache/assets/tool/tools/adrenotools" --jni-out "$cache/jniLibs/arm64-v8a" \
+"$py" "$here/build_adrenotools.py" --out "$cache/assets/tool/tools/adrenotools" --jni-out "$cache/jniLibs/arm64-v8a" \
     || die "the driver loader did not build: a Vulkan driver the player picks would not load"
 [[ -f "$cache/jniLibs/arm64-v8a/libadrenotools.so" ]] || die "the driver loader is not in the app's native library folder"
 
 # Finalize after the C# tools and hooks have joined the tree: the archive is packed again, so it holds them.
 if [[ -z $payload_flag ]]; then
-    python3 "$here/build_assets.py" --out "$cache/assets" --apk-out "$cache/apk-assets" --finalize
+    "$py" "$here/build_assets.py" --out "$cache/assets" --apk-out "$cache/apk-assets" --finalize
 fi
 
 # 4. the APK
@@ -91,7 +125,7 @@ echo ">> the APK"
 # would leave the old bytes in it (a 380 MB APK that holds 215 MB of content).
 rm -f "$root/android/app/build/outputs/apk/$variant/"*.apk
 cd "$root/android"
-./gradlew ":app:assemble$(python3 -c "print('Debug' if '$variant' == 'debug' else 'Release')")" $payload_flag --console=plain
+./gradlew ":app:assemble$("$py" -c "print('Debug' if '$variant' == 'debug' else 'Release')")" $payload_flag --console=plain
 apk=$(ls -t "$root/android/app/build/outputs/apk/$variant"/*.apk | head -1)
 echo
 echo "APK: $apk ($(du -m "$apk" | cut -f1) MB)"

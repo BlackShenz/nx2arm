@@ -4,15 +4,19 @@ title: "[Case]: "
 labels: ["case file"]
 body:
   - type: markdown
-    value: |
-      The app's assistant worked a game over and the export button packed that work into a zip.
-      This is where the zip lands: the diff in it can be read, applied and landed in the repository,
-      and the case's author gets the credit.
+    attributes:
+      value: |
+        This issue is a case where the built-in Agent repaired a game. Download the zip below and let the
+        built-in Agent apply that fix to your own port. Contributions are welcome.
 
-      The zip is on the phone in Download/nx2android/gamespec/ — drag it into the attachment field
-      below. It holds the case document (spec.md), the files that were changed, the manifest
-      (fix.md) and the diff (diff.patch). It cannot hold game files or keys: the packer refuses
-      them.
+        The app's assistant worked a game over and the export button packed that work into a zip.
+        This is where the zip lands: the diff in it can be read, applied and landed in the repository,
+        and the case's author gets the credit.
+
+        The zip is on the phone in Download/nx2android/gamespec/ — drag it into the attachment field
+        below. It holds the case document (spec.md), the files that were changed, the manifest
+        (fix.md) and the diff (diff.patch). It cannot hold game files or keys: the packer refuses
+        them.
 
   - type: input
     id: game
@@ -45,7 +49,7 @@ body:
     id: version
     attributes:
       label: App version
-      description: The nx2androidX version you are running (the app's Settings tab, or the release you downloaded).
+      description: The nx2Arm version you are running (the app's Settings tab, or the release you downloaded).
       placeholder: "0.4.0-alpha03"
     validations:
       required: true

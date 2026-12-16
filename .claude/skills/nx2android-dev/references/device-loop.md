@@ -24,6 +24,32 @@ $ADB shell "am force-stop $PKG; echo DM_CTL=$F/ctl.txt >> $F/env.txt; : > $F/ctl
 - Screenshot: `$ADB shell screencap -p /data/local/tmp/s.png` then `$ADB pull` it (and delete it on the device). Single screenshots miss flicker: record with `devtools/rec_flicker.py`, or use `devtools/burst.py` for per-frame stats.
 - `adb logcat` for Android-side problems (input routing, activity lifecycle).
 
+## The phone's command line
+
+The app ships a glibc environment, so the porter, the build tools and the host all run **on the phone** —
+the checks that need no tapping are command lines:
+
+```bash
+python3 devtools/device_cli.py python -m porter doctor -k <keys>   # the environment check
+python3 devtools/device_cli.py python -m porter rebuild-runtime <pack>   # the runtime, without the game files
+```
+
+`devtools/device_cli.py` runs a command in the app's own environment (the rootfs's loader and Python, the
+tool's tree, the build tools). The headless host — a game without the app's window — and the traps of it
+are in the switch-android-port skill's `references/device-cli.md`.
+
+**What it cannot start is the port itself.** `PortService` is not exported, the app has no exported
+receiver, and `run-as` cannot start a foreground service from outside the app (`Error: Can't start from
+invalid source: 10333`); a stock phone gives the shell no root path either. So a port or a rebuild begins
+with one tap on the build page — ask the user for it — and everything after it is a command line: the
+game's launch (`device_cli launch`), the key presses (`ctl`), the pictures (`device_cli shot` for the
+screen, `DM_VK_SHOTS` for the game's own frame). Do not spend time scripting around that tap; say it is needed.
+
+**`run-as` is a stricter domain than the app.** A path `run-as` cannot read (a folder under `/sdcard`, the
+player's game files) can still be readable by the porter, which runs as the app with
+`MANAGE_EXTERNAL_STORAGE`. Ask the porter — `device_cli python -m porter inspect "<folder>"` — instead of
+testing a path with `run-as cat`; the shell's own picture of the permissions is wrong.
+
 ## Drive the game (DM_CTL)
 
 Append lines to `$F/ctl.txt` (read from the end of the file, every 100 ms):
