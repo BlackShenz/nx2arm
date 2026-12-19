@@ -14,6 +14,7 @@ static int adreno(const vk_gpu *g) { return g->vendor == VENDOR_QUALCOMM; }   //
 static int mali(const vk_gpu *g) { return g->vendor == VENDOR_ARM; }
 static int powervr(const vk_gpu *g) { return g->vendor == VENDOR_IMG; }
 static int turnip(const vk_gpu *g) { return g->driver == VK_DRIVER_ID_MESA_TURNIP; }
+static inline int zc_flush_match(const vk_gpu *g) { return mali(g) || turnip(g); }   // CPU-cached pool memory: Mali's hardware buffers, Turnip's dma-buf pools (Linux)
 
 static const struct {
     enum vk_quirk q; const char *name, *setting; int (*match)(const vk_gpu *); const char *why;
@@ -24,8 +25,8 @@ static const struct {
     // written for NieR:Automata
     {VQ_GS_SPLIT, "gs_split", "DM_VK_QUIRK_GS_SPLIT", adreno,
      "geometry-shader draws split into vertex and fragment passes: written and checked on Adreno only"},
-    // found on Mali (#551)
-    {VQ_ZC_FLUSH, "zc_flush", "DM_VK_QUIRK_ZC_FLUSH", mali,
+    // found on Mali (#551); Turnip too: the CPU's writes stay in its cache and the GPU reads stale memory
+    {VQ_ZC_FLUSH, "zc_flush", "DM_VK_QUIRK_ZC_FLUSH", zc_flush_match,
      "the GPU does not see CPU-cached writes to hardware buffers: each submission cleans the zero-copy pages the CPU wrote"},
     // PowerVR CXTP-48-1536 (Pixel 11 Pro, driver 1.662.3024) with Animal Crossing: New Horizons: with cached buffers, black or stale patches (trees, hair) in 8 of
     // 150 frames by the tent; cleaned before each submission (zc_flush) 0, but ~830 write-protect faults a frame cost 19-42 of 1,800 frames on a run; uncached,
